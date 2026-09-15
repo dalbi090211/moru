@@ -2,4 +2,12 @@
 name = "moru-backend"
 version = "0.1.0"
 requires-python = ">=3.12"
-dependencies = ["pydantic>=2.9", "torch>=2.5", "torchvision>=0.20"]
+dependencies = [
+    "pydantic>=2.9",
+    "torch>=2.5",
+    "torchvision>=0.20",
+    "fastapi>=0.115",
+    # ponytail: uvicorn[standard] 아님. WS만 있으면 되고 나머지는 Windows에서 빌드 부담.
+    "uvicorn>=0.30",
+    "websockets>=13",
+]

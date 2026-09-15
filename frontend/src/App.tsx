@@ -3,12 +3,17 @@ import { ReactFlowProvider } from "@xyflow/react";
 import Canvas from "./Canvas";
 import { Inspector, NodeLibrary, Toolbar } from "./panels";
 import { graphTemporal } from "./graph/graphStore";
+import LossChart from "./run/LossChart";
+import { connect } from "./run/runStore";
 
 /**
  * 셸. 캔버스와 패널이 전부 ReactFlowProvider 안에 있어야 한다 —
  * 툴바가 파일을 열고 나서 fitView를 부르고, 패널이 화면 좌표를 캔버스 좌표로 바꾼다.
  */
 export default function App() {
+  // sidecar 구독. 런은 서버가 들고 있으므로 새로고침해도 학습은 계속 돈다.
+  useEffect(connect, []);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== "z") return;
@@ -26,7 +31,10 @@ export default function App() {
         <Toolbar />
         <div className="flex min-h-0 flex-1">
           <NodeLibrary />
-          <Canvas />
+          <div className="flex min-w-0 flex-1 flex-col">
+            <Canvas />
+            <LossChart />
+          </div>
           <Inspector />
         </div>
       </div>

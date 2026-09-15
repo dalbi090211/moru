@@ -1,12 +1,14 @@
-"""python train.py <graph.json> - 그래프를 컴파일해서 학습시킨다.
+"""학습 루프. CLI(`python train.py <graph.json>`)와 서버가 같은 `train()`을 쓴다.
 
-FastAPI도 UI도 없는 단계. 컴파일러가 도는지 확인하는 용도.
+루프를 여기 한 벌만 두는 게 요점이다. 서버가 자기 루프를 따로 가지면
+CLI에서 되는 게 UI에서 안 되는 날이 온다.
 """
 
 from __future__ import annotations
 
 import argparse
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 import torch
@@ -18,6 +20,14 @@ from compile import GraphError, build_training, compile_graph
 from schema import Graph
 
 DATA_ROOT = Path(__file__).resolve().parent.parent / "data"
+
+# 이벤트는 그냥 dict다. WS로 그대로 나가고 프론트가 type으로 가른다.
+#   {"type": "start",  device, epochs, steps_per_epoch, params, shapes}
+#   {"type": "metric", step, epoch, loss}        스텝마다
+#   {"type": "metric", step, epoch, acc}         에폭 끝
+# pydantic 모델로 안 만든다 — 스키마가 붙는 건 그래프뿐이고 metric은 흘러가는 값이다.
+Event = dict
+Emit = Callable[[Event], None]
 
 
 def load_mnist(batch_size: int) -> tuple[DataLoader, DataLoader]:
@@ -44,6 +54,73 @@ def accuracy(model, loader, device) -> float:
     return correct / total
 
 
+def train(
+    g: Graph,
+    on_event: Emit = lambda _ev: None,
+    should_stop: Callable[[], bool] = lambda: False,
+) -> None:
+    """그래프를 컴파일해서 학습시킨다. 컴파일 오류는 그대로 올려보낸다.
+
+    `on_event`는 부른 쪽 스레드에서 동기로 불린다 — 받는 쪽이 오래 잡으면 학습이 느려진다.
+    서버는 여기서 큐에 넣기만 하고 바로 돌려준다.
+    `should_stop`은 스텝 경계에서만 본다. 중단은 배치 하나 늦게 먹힌다.
+    """
+    model, shapes = compile_graph(g)
+    loss_fn, optimizer, cfg = build_training(g, model, shapes)
+
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    model.to(device)
+    train_loader, test_loader = load_mnist(cfg.batch_size)
+
+    on_event({
+        "type": "start",
+        "dataset": cfg.dataset,
+        "device": device,
+        "epochs": cfg.epochs,
+        "steps_per_epoch": len(train_loader),
+        "params": sum(p.numel() for p in model.parameters()),
+        "shapes": {nid: list(s) for nid, s in shapes.items()},
+    })
+
+    step = 0
+    for epoch in range(1, cfg.epochs + 1):
+        for x, y in train_loader:
+            if should_stop():
+                return
+            x, y = x.to(device), y.to(device)
+            optimizer.zero_grad()
+            loss = loss_fn(model(x), y)
+            loss.backward()
+            optimizer.step()
+            step += 1
+            on_event({"type": "metric", "step": step, "epoch": epoch, "loss": loss.item()})
+        on_event({
+            "type": "metric",
+            "step": step,
+            "epoch": epoch,
+            "acc": accuracy(model, test_loader, device),
+        })
+
+
+def _cli_printer() -> Emit:
+    """스텝마다 찍으면 콘솔이 안 보인다. 100스텝 평균만 낸다."""
+    window: list[float] = []
+
+    def emit(ev: Event) -> None:
+        if ev["type"] == "start":
+            print(f"{ev['dataset']} / {ev['device']} / epochs={ev['epochs']} "
+                  f"steps={ev['steps_per_epoch']} params={ev['params']:,}")
+        elif "acc" in ev:
+            print(f"epoch {ev['epoch']} 끝. test accuracy {ev['acc']:.4f}")
+        else:
+            window.append(ev["loss"])
+            if len(window) == 100:
+                print(f"  epoch {ev['epoch']} [{ev['step']}] loss {sum(window) / 100:.4f}")
+                window.clear()
+
+    return emit
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="그래프 JSON을 컴파일해서 학습")
     ap.add_argument("graph", type=Path)
@@ -53,37 +130,18 @@ def main() -> int:
     try:
         g = Graph.model_validate_json(args.graph.read_text(encoding="utf-8"))
         model, shapes = compile_graph(g)
-        loss_fn, optimizer, cfg = build_training(g, model, shapes)
+        build_training(g, model, shapes)
     except (GraphError, ValidationError) as e:
         print(f"그래프 오류:\n{e}", file=sys.stderr)
         return 1
 
     for nid, _, _ in model.plan:
-        node = g.node(nid)
-        print(f"  {nid:<12} {node.type:<10} -> {tuple(shapes[nid])}")
-    params = sum(p.numel() for p in model.parameters())
-    print(f"  파라미터 {params:,}개")
+        print(f"  {nid:<12} {g.node(nid).type:<10} -> {tuple(shapes[nid])}")
+    print(f"  파라미터 {sum(p.numel() for p in model.parameters()):,}개")
     if args.check:
         return 0
 
-    device = "cuda" if torch.cuda.is_available() else "cpu"
-    model.to(device)
-    train_loader, test_loader = load_mnist(cfg.batch_size)
-    print(f"{cfg.dataset} / {device} / epochs={cfg.epochs} batch={cfg.batch_size} lr={cfg.lr}")
-
-    for epoch in range(cfg.epochs):
-        running = 0.0
-        for i, (x, y) in enumerate(train_loader, 1):
-            x, y = x.to(device), y.to(device)
-            optimizer.zero_grad()
-            loss = loss_fn(model(x), y)
-            loss.backward()
-            optimizer.step()
-            running += loss.item()
-            if i % 100 == 0:
-                print(f"  epoch {epoch + 1} [{i}/{len(train_loader)}] loss {running / 100:.4f}")
-                running = 0.0
-        print(f"epoch {epoch + 1} 끝. test accuracy {accuracy(model, test_loader, device):.4f}")
+    train(g, _cli_printer())
     return 0
 
 
