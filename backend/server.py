@@ -17,6 +17,7 @@ from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 
 import runs
+from ai.router import router as ai_router
 from compile import GraphError, build_training, compile_graph
 from schema import Graph
 from train import Event
@@ -35,6 +36,9 @@ async def lifespan(_app: FastAPI):
 app = FastAPI(title="moru sidecar", lifespan=lifespan)
 # vite dev 서버(:5173)와 포트가 다르다. Tauri 셸이 붙으면 origin이 또 달라진다.
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+
+# AI 레이어는 여기 한 줄로만 붙는다. ai/를 지우면 이 줄과 위 import만 지우면 된다.
+app.include_router(ai_router)
 
 
 def _emit(ev: Event) -> None:

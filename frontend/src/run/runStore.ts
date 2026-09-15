@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { toGraph } from "../graph/graphStore.ts";
+import { WS, detail, post } from "../sidecar.ts";
 
 /**
  * 학습 런. **zundo를 걸지 않는다** — 여기가 히스토리에 섞이면 Ctrl+Z에 학습이 되감긴다.
@@ -7,9 +8,6 @@ import { toGraph } from "../graph/graphStore.ts";
  * 런은 서버가 소유한다. WS는 구독 채널일 뿐이라 새로고침하거나 앱을 닫았다 와도
  * 학습은 계속 돈다. 다시 붙으면 스냅샷을 한 번 받고, 놓친 구간은 서버가 다시 안 보낸다.
  */
-
-const HTTP = "http://127.0.0.1:8765";
-const WS = "ws://127.0.0.1:8765/ws";
 
 export type RunStatus = "running" | "done" | "stopped" | "error";
 
@@ -138,24 +136,6 @@ export function connect(): void {
 }
 
 // ── 명령 ──────────────────────────────────────────────────────────────
-
-async function post(path: string, body?: unknown): Promise<[boolean, unknown]> {
-  try {
-    const res = await fetch(HTTP + path, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: body === undefined ? "" : JSON.stringify(body),
-    });
-    return [res.ok, await res.json()];
-  } catch {
-    return [false, { detail: "sidecar에 못 붙었다. uvicorn server:app --port 8765" }];
-  }
-}
-
-const detail = (body: unknown): string => {
-  const d = (body as { detail?: unknown }).detail;
-  return typeof d === "string" ? d : JSON.stringify(d);
-};
 
 export async function startRun(): Promise<void> {
   useRunStore.setState({ error: null });

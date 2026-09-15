@@ -1,6 +1,7 @@
 """그래프 스키마. 타입의 단일 진실 공급원 (→ JSON Schema → types.gen.ts).
 
-여기엔 '무엇이 있는가'만 둔다. shape 추론과 nn.Module 생성은 compile.py.
+여기엔 '무엇이 있는가'만 둔다. shape 추론과 nn.Module 생성은 compile.py,
+command를 실제로 적용하는 건 frontend/src/graph/commands.ts다.
 """
 
 from typing import Annotated, Literal, Union
@@ -98,3 +99,64 @@ class Graph(BaseModel):
 
     def node(self, node_id: str) -> Node:
         return next(n for n in self.nodes if n.id == node_id)
+
+
+# ── 편집 command ──────────────────────────────────────────────────────
+# 그래프 편집의 어휘. 적용은 TS(commands.ts의 applyCommand)가 하고 여기엔 모양만 있다.
+# AI 전용이 아니다 — 사람의 GUI 조작과 AI 편집이 같은 command를 태우는 게 요점이라
+# ai/가 아니라 코어에 둔다 (ai/를 통째로 떼어내도 GUI는 그대로 돈다).
+#
+# 필드 이름은 applyCommand가 읽는 것과 한 글자도 다르면 안 된다.
+# 여기서 나온 JSON Schema가 그대로 AI structured output의 스키마가 되므로,
+# 모르는 노드 타입이나 없는 op는 애초에 생성되지 않는다.
+
+
+class AddNode(BaseModel):
+    op: Literal["add_node"]
+    node: Node
+
+
+class InsertNodes(BaseModel):
+    """after 노드 뒤에 체인을 통째로 끼워 넣는다. "여기 conv 2개 넣어줘"가 이것 하나다."""
+
+    op: Literal["insert_nodes"]
+    after: str
+    nodes: list[Node]
+
+
+class Connect(BaseModel):
+    op: Literal["connect"]
+    src: str
+    dst: str
+
+
+class Disconnect(BaseModel):
+    op: Literal["disconnect"]
+    src: str
+    dst: str
+
+
+class SetParam(BaseModel):
+    op: Literal["set_param"]
+    id: str
+    key: str
+    #  노드 파라미터는 정수거나 shape(정수 리스트)거나, 기본값에 맡기는 null이다.
+    value: int | list[int] | None
+
+
+class MoveNode(BaseModel):
+    op: Literal["move_node"]
+    id: str
+    x: float
+    y: float
+
+
+class Delete(BaseModel):
+    op: Literal["delete"]
+    ids: list[str]
+
+
+Command = Annotated[
+    Union[AddNode, InsertNodes, Connect, Disconnect, SetParam, MoveNode, Delete],
+    Field(discriminator="op"),
+]

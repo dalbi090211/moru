@@ -10,4 +10,7 @@ dependencies = [
     # ponytail: uvicorn[standard] 아님. WS만 있으면 되고 나머지는 Windows에서 빌드 부담.
     "uvicorn>=0.30",
     "websockets>=13",
+    # AI 레이어 (ai/). 코어는 이것들 없이도 돈다.
+    "anthropic>=0.40",
+    "python-dotenv>=1.0",
 ]

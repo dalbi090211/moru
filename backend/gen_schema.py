@@ -7,13 +7,26 @@
 import json
 from pathlib import Path
 
-from schema import Graph
+from pydantic import BaseModel
 
-OUT = Path(__file__).resolve().parent.parent / "frontend" / ".graph.schema.json"
+from schema import Command, Graph
+
+OUT = Path(__file__).resolve().parent.parent / "frontend" / ".types.schema.json"
+
+
+class GenTypes(BaseModel):
+    """gen:types 입구. 여기 필드로 올린 모델만 types.gen.ts에 나온다.
+
+    json2ts는 파일 하나만 먹으므로 내보낼 것을 한 모델에 모은다. 필드 이름이
+    TS에서 인덱스 키가 된다 (commands.ts의 `GenTypes["command"]`).
+    """
+
+    graph: Graph
+    command: Command
+
 
 if __name__ == "__main__":
-    schema = Graph.model_json_schema()
-    schema["title"] = "Graph"
+    schema = GenTypes.model_json_schema()
     # 필드마다 붙는 title은 json2ts가 타입 별칭(Id1, Type2...)으로 뱉어서 지운다.
     for obj in [schema, *schema.get("$defs", {}).values()]:
         for prop in obj.get("properties", {}).values():

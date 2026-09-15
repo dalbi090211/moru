@@ -106,8 +106,11 @@ export function defaultParams(kind: NodeKind): NodeData["params"] {
   );
 }
 
-/** 입력창 문자열 -> 파라미터 값. 못 읽으면 undefined (편집을 버린다). */
-export function parseParam(spec: ParamSpec, raw: string): unknown {
+/**
+ * 입력창 문자열 -> 파라미터 값. 못 읽으면 undefined (편집을 버린다).
+ * 반환 범위가 set_param command의 value와 같다 (pydantic: int | list[int] | None).
+ */
+export function parseParam(spec: ParamSpec, raw: string): number | number[] | null | undefined {
   const text = raw.trim();
   if (spec.kind === "shape") {
     const dims = text.split(",").map((d) => Number(d.trim()));

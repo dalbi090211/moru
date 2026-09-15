@@ -34,6 +34,10 @@ export const useGraphStore = create<GraphStore>()(
       apply: (...cmds) =>
         set((draft) => {
           for (const cmd of cmds) applyCommand(draft, cmd);
+          // 좌표 없이 들어온 노드에 자리를 준다. AI 편집이 ui를 안 붙여 보내는데
+          // 그대로 두면 전부 (0,0)에 겹친다. autoLayout은 ui가 있는 노드를
+          // 건드리지 않으므로 사람이 배치한 건 그대로고, 같은 set이라 undo도 한 칸이다.
+          draft.nodes = autoLayout(draft);
         }),
       run: (...cmds) => {
         try {
@@ -68,11 +72,10 @@ export const graphTemporal = useGraphStore.temporal.getState;
  */
 export function loadGraph(g: Graph): void {
   const { nodes, apply } = useGraphStore.getState();
-  // 좌표 없는 노드는 여기서 자리를 받는다. 안 하면 전부 (0,0)에 겹쳐서 뭉친다.
-  const placed = autoLayout({ nodes: g.nodes, edges: g.edges ?? [] });
+  // 좌표 없는 노드는 apply가 엣지까지 다 붙인 뒤에 자리를 받는다.
   apply(
     { op: "delete", ids: nodes.map((n) => n.id) },
-    ...placed.map((node): Command => ({ op: "add_node", node })),
+    ...g.nodes.map((node): Command => ({ op: "add_node", node })),
     ...(g.edges ?? []).map(({ src, dst }): Command => ({ op: "connect", src, dst })),
   );
   useGraphStore.setState({ train: g.train });

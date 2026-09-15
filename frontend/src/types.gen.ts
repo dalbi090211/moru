@@ -5,6 +5,16 @@
  * and run json-schema-to-typescript to regenerate this file.
  */
 
+/**
+ * gen:types 입구. 여기 필드로 올린 모델만 types.gen.ts에 나온다.
+ *
+ * json2ts는 파일 하나만 먹으므로 내보낼 것을 한 모델에 모은다. 필드 이름이
+ * TS에서 인덱스 키가 된다 (commands.ts의 `GenTypes["command"]`).
+ */
+export interface GenTypes {
+  graph: Graph;
+  command: AddNode | InsertNodes | Connect | Disconnect | SetParam | MoveNode | Delete;
+}
 export interface Graph {
   nodes: (InputNode | Conv2DNode | LinearNode | ReLUNode | MaxPool2DNode | FlattenNode)[];
   edges?: Edge[];
@@ -65,4 +75,42 @@ export interface TrainConfig {
   epochs?: number;
   batch_size?: number;
   lr?: number;
+}
+export interface AddNode {
+  op: "add_node";
+  node: InputNode | Conv2DNode | LinearNode | ReLUNode | MaxPool2DNode | FlattenNode;
+}
+/**
+ * after 노드 뒤에 체인을 통째로 끼워 넣는다. "여기 conv 2개 넣어줘"가 이것 하나다.
+ */
+export interface InsertNodes {
+  op: "insert_nodes";
+  after: string;
+  nodes: (InputNode | Conv2DNode | LinearNode | ReLUNode | MaxPool2DNode | FlattenNode)[];
+}
+export interface Connect {
+  op: "connect";
+  src: string;
+  dst: string;
+}
+export interface Disconnect {
+  op: "disconnect";
+  src: string;
+  dst: string;
+}
+export interface SetParam {
+  op: "set_param";
+  id: string;
+  key: string;
+  value: number | number[] | null;
+}
+export interface MoveNode {
+  op: "move_node";
+  id: string;
+  x: number;
+  y: number;
+}
+export interface Delete {
+  op: "delete";
+  ids: string[];
 }

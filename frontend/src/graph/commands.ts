@@ -1,4 +1,4 @@
-import type { Edge, Graph } from "../types.gen.ts";
+import type { Edge, GenTypes, Graph } from "../types.gen.ts";
 import { NODE_SPECS, defaultParams, type NodeKind } from "../nodes/specs.ts";
 import type { NodeUI } from "../types.gen.ts";
 
@@ -14,14 +14,15 @@ export type GraphNode = Graph["nodes"][number];
 export type NodeId = string;
 export type GraphState = { nodes: GraphNode[]; edges: Edge[] };
 
-export type Command =
-  | { op: "add_node"; node: GraphNode }
-  | { op: "insert_nodes"; after: NodeId; nodes: GraphNode[] }
-  | { op: "connect"; src: NodeId; dst: NodeId }
-  | { op: "disconnect"; src: NodeId; dst: NodeId }
-  | { op: "set_param"; id: NodeId; key: string; value: unknown }
-  | { op: "move_node"; id: NodeId; x: number; y: number }
-  | { op: "delete"; ids: NodeId[] };
+/**
+ * **backend/schema.py에서 생성된다.** 손으로 고치지 말 것 — op를 추가하려면
+ * pydantic에 넣고 `npm run gen:types`를 돌린다. 그러면 아래 switch가
+ * exhaustiveness에서 컴파일 에러를 내며 처리할 곳을 알려준다.
+ *
+ * 스키마를 pydantic에 두는 이유는 AI 편집(8번) 때문이다. 같은 모델에서 나온
+ * JSON Schema가 structured output을 강제하므로 AI는 모르는 op를 뱉을 수 없다.
+ */
+export type Command = GenTypes["command"];
 
 export class CommandError extends Error {}
 
