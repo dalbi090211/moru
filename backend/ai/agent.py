@@ -169,14 +169,32 @@ def propose(
     client = _get_client()
     messages = [*(history or []), {"role": "user", "content": f"{_context(graph, shapes, error, run)}\n\n## 요청\n{message}"}]
 
-    # 스키마는 output_format이 강제한다. Opus 5는 thinking이 기본으로 켜져 있어서 안 넘긴다.
-    response = client.messages.parse(
-        model=MODEL,
-        max_tokens=16000,
-        system=SYSTEM.format(catalog=_node_catalog()),
-        messages=messages,
-        output_format=Reply,
-    )
+    import anthropic  # _get_client가 이미 통과시켰으므로 여기선 있다
+
+    try:
+        # 스키마는 output_format이 강제한다. Opus 5는 thinking이 기본으로 켜져 있어서 안 넘긴다.
+        response = client.messages.parse(
+            model=MODEL,
+            max_tokens=16000,
+            system=SYSTEM.format(catalog=_node_catalog()),
+            messages=messages,
+            output_format=Reply,
+        )
+    # SDK 예외를 그대로 올리면 500 스택트레이스가 뜬다. 사람이 뭘 해야 하는지로 바꾼다 —
+    # 키가 틀린 것, 크레딧이 없는 것, 그냥 느린 것은 서로 다른 문제다.
+    except anthropic.AuthenticationError as e:
+        raise AiUnavailable(f"키가 거부됐다. backend/.env를 확인해라. ({e.message})") from e
+    except anthropic.RateLimitError as e:
+        raise AiUnavailable(f"요청이 너무 잦다. 잠시 후 다시. ({e.message})") from e
+    except anthropic.APIStatusError as e:
+        # 크레딧 부족이 여기로 온다 (400 invalid_request_error).
+        # e.message는 응답 전문을 그대로 문자열로 물고 있어서 패널에 넣으면 안 읽힌다.
+        body = e.body if isinstance(e.body, dict) else {}
+        detail = body.get("error", {}).get("message") or e.message
+        raise AiUnavailable(f"모델이 거절했다 ({e.status_code}): {detail}") from e
+    except anthropic.APIConnectionError as e:
+        raise AiUnavailable(f"모델 서버에 못 붙었다: {e}") from e
+
     if response.stop_reason == "refusal":
         raise AiUnavailable("모델이 응답을 거부했다.")
     return response.parsed_output
