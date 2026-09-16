@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import uPlot from "uplot";
 import "uplot/dist/uPlot.min.css";
-import { revision, series, startRun, stopRun, useRunStore } from "./runStore";
+import { revision, series, startRun, stopRun, useDrifted, useRunStore } from "./runStore";
 
 /**
  * loss 곡선. **차트는 React 렌더 사이클 밖에 있다** (CLAUDE.md 7번).
@@ -92,6 +92,8 @@ const BTN = "rounded border border-zinc-700 bg-zinc-900 px-2 py-1 hover:bg-zinc-
 function RunControls() {
   const { connected, run, error } = useRunStore();
   const running = run?.status === "running";
+  // 학습 중 편집은 막지 않는다. 대신 화면의 곡선이 지금 캔버스가 아니라는 걸 말해준다.
+  const drifted = useDrifted();
 
   return (
     <>
@@ -107,6 +109,14 @@ function RunControls() {
               }`
             : "대기"}
       </span>
+      {drifted && (
+        <span
+          className="shrink-0 rounded border border-amber-600/50 px-1.5 py-0.5 text-[10px] text-amber-400"
+          title="런은 시작 시점 그래프로 끝까지 간다. 편집은 다음 런부터 반영된다."
+        >
+          그래프 편집됨 · 이 런에는 반영 안 됨
+        </span>
+      )}
       {(error ?? run?.error) && (
         <span className="truncate text-red-400">{error ?? run?.error}</span>
       )}

@@ -1,5 +1,6 @@
 import { create } from "zustand";
-import { toGraph } from "../graph/graphStore.ts";
+import { toGraph, useGraphStore } from "../graph/graphStore.ts";
+import type { Graph } from "../types.gen.ts";
 
 /**
  * 학습 런. **zundo를 걸지 않는다** — 여기가 히스토리에 섞이면 Ctrl+Z에 학습이 되감긴다.
@@ -28,6 +29,8 @@ export type RunSnapshot = {
   error: string | null;
   info: RunInfo;
   last: Metric | null;
+  /** 이 런이 돌고 있는 그래프. 캔버스가 그 뒤로 편집됐는지 보려고 서버가 돌려준다. */
+  graph: Graph | null;
 };
 
 type RunStore = {
@@ -83,7 +86,7 @@ function patch(runId: string, f: (r: RunSnapshot) => RunSnapshot): void {
     run: f(
       s.run?.id === runId
         ? s.run
-        : { id: runId, status: "running", error: null, info: {}, last: null },
+        : { id: runId, status: "running", error: null, info: {}, last: null, graph: null },
     ),
   }));
 }
@@ -159,13 +162,9 @@ const detail = (body: unknown): string => {
 
 export async function startRun(): Promise<void> {
   useRunStore.setState({ error: null });
-  // 학습 전 서버 쪽 최종 검증 (CLAUDE.md 3번). 캔버스의 shape 추론과 여기가 어긋나면
-  // 여기서 잡힌다 — 반쯤 돌다 죽는 런을 만들지 않는다.
-  const graph = toGraph();
-  const [ok, body] = await post("/compile", graph);
-  if (!ok) return useRunStore.setState({ error: detail(body) });
-
-  const [started, run] = await post("/runs", graph);
+  // 서버 쪽 최종 검증(CLAUDE.md 3번)은 이 POST 안에 있다. 그래프가 안 맞으면
+  // 런이 생기기 전에 400이 온다 — 반쯤 돌다 죽는 런을 만들지 않는다.
+  const [started, run] = await post("/runs", toGraph());
   if (!started) return useRunStore.setState({ error: detail(run) });
   reset();
   useRunStore.setState({ run: run as RunSnapshot });
@@ -174,4 +173,27 @@ export async function startRun(): Promise<void> {
 export async function stopRun(): Promise<void> {
   const id = useRunStore.getState().run?.id;
   if (id) await post(`/runs/${id}/stop`);
+}
+
+// ── 편집 표류 ─────────────────────────────────────────────────────────
+// 학습 중에도 그래프 편집은 막지 않는다 (AI한테 "이거 고쳐줘"를 학습 중에도 해야 한다).
+// 대신 돌고 있는 런은 시작 시점 그래프로 끝까지 가고, 편집은 다음 런부터 반영된다.
+// 그 어긋남을 UI에 표시하는 게 여기다.
+
+/**
+ * 모델로서 같은 그래프인가를 볼 때 쓰는 키. **`ui` 좌표는 뺀다** —
+ * 노드를 끌어 옮긴 건 학습 결과를 바꾸지 않으므로 "다름"이 아니다.
+ *
+ * C++로 치면 구조체 비교용 키를 문자열로 만드는 것. 그래프가 수십 노드라 그냥 직렬화한다.
+ */
+export const modelKey = (g: Graph): string =>
+  JSON.stringify([g.nodes.map(({ ui: _ui, ...n }) => n), g.edges, g.train]);
+
+/** 캔버스가 현재 런의 그래프에서 벗어났는가. 런이 없으면 false. */
+export function useDrifted(): boolean {
+  const ran = useRunStore((s) => s.run?.graph ?? null);
+  const nodes = useGraphStore((s) => s.nodes);
+  const edges = useGraphStore((s) => s.edges);
+  const train = useGraphStore((s) => s.train);
+  return ran !== null && modelKey({ nodes, edges, train }) !== modelKey(ran);
 }

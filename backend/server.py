@@ -13,7 +13,7 @@ from __future__ import annotations
 import asyncio
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 
 import runs
@@ -48,24 +48,25 @@ def _fanout(ev: Event) -> None:
         q.put_nowait(ev)
 
 
-@app.post("/compile")
-def compile_only(g: Graph) -> dict:
-    """학습 시작 전 최종 검증 (CLAUDE.md 3번의 서버 쪽). 캔버스의 shape 추론과 대조한다."""
+@app.post("/runs")
+async def start_run(g: Graph, request: Request) -> dict:
+    """학습 시작 전 서버 쪽 최종 검증 (CLAUDE.md 3번)이 여기에 붙어 있다.
+
+    /compile 엔드포인트를 따로 두지 않는다. 편집 중 검증은 캔버스의 shape 추론이
+    이미 하고 있어서 왕복이 늘 이유가 없고, 여기서 막으면 반쯤 돌다 죽는 런이 안 생긴다.
+
+    ponytail: 컴파일을 여기서 한 번, 학습 스레드에서 또 한 번 한다. 몇 ms짜리라
+    모델을 실행부로 넘겨서 경계를 더럽히는 것보다 두 번 짓는 게 싸다.
+    """
     try:
         model, shapes = compile_graph(g)
         build_training(g, model, shapes)
     except GraphError as e:
         raise HTTPException(400, str(e)) from e
-    return {
-        "shapes": {nid: list(s) for nid, s in shapes.items()},
-        "params": sum(p.numel() for p in model.parameters()),
-    }
-
-
-@app.post("/runs")
-def start_run(g: Graph) -> dict:
     try:
-        return runs.start(g, _emit).snapshot()
+        # 받은 JSON 그대로 런에 붙여둔다. pydantic으로 되덤프하면 기본값이 채워져서
+        # 캔버스가 편집하지도 않은 그래프를 "런과 다름"으로 본다.
+        return runs.start(g, _emit, await request.json()).snapshot()
     except runs.RunBusy as e:
         raise HTTPException(409, f"이미 돌고 있는 런이 있다 ({e}).") from e
 

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { applyEvent, revision, series, useRunStore } from "./runStore.ts";
+import { applyEvent, modelKey, revision, series, useRunStore } from "./runStore.ts";
 
 /** node --experimental-strip-types src/run/runStore.check.ts */
 
@@ -45,6 +45,7 @@ applyEvent({
     error: null,
     info: { device: "cuda" },
     last: { step: 500, epoch: 2, loss: 0.3 },
+    graph: null,
   },
 });
 assert.equal(useRunStore.getState().run?.id, "r2");
@@ -54,5 +55,27 @@ assert.deepEqual(loss, [0.3]);
 applyEvent({ type: "snapshot", run: null });
 assert.equal(useRunStore.getState().run, null);
 assert.equal(xs.length, 0);
+
+// ── 편집 표류 ─────────────────────────────────────────────────────────
+// 학습 중 편집은 막지 않는다. 대신 캔버스가 현재 런에서 벗어났는지를 이 키로 본다.
+const g = {
+  nodes: [
+    { id: "input", type: "input", shape: [1, 28, 28], ui: { x: 0, y: 0 } },
+    { id: "fc1", type: "linear", out_features: 10, ui: { x: 0, y: 130 } },
+  ],
+  edges: [{ src: "input", dst: "fc1" }],
+} as never as Parameters<typeof modelKey>[0];
+
+const moved = structuredClone(g);
+moved.nodes[1].ui = { x: 999, y: -40 };
+assert.equal(modelKey(moved), modelKey(g), "노드를 끌어 옮긴 건 모델이 달라진 게 아니다");
+
+const edited = structuredClone(g);
+(edited.nodes[1] as { out_features: number }).out_features = 64;
+assert.notEqual(modelKey(edited), modelKey(g), "파라미터를 고쳤으면 런과 다르다");
+
+const unwired = structuredClone(g);
+unwired.edges = [];
+assert.notEqual(modelKey(unwired), modelKey(g), "엣지를 끊었으면 런과 다르다");
 
 console.log("runStore.check.ts OK");

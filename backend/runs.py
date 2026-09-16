@@ -27,6 +27,9 @@ class RunBusy(Exception):
 class Run:
     id: str
     status: Status = "running"
+    #  캔버스가 보낸 JSON 그대로. pydantic으로 다시 덤프하면 기본값이 채워져서
+    #  편집을 안 했는데도 캔버스가 "런과 다름"으로 본다. 9번(체크포인트 페어링)도 이걸 쓴다.
+    graph: dict | None = None
     error: str | None = None
     #  train의 start 이벤트 (device, epochs, steps_per_epoch, params, shapes)
     info: Event = field(default_factory=dict)
@@ -52,6 +55,7 @@ class Run:
             "error": self.error,
             "info": self.info,
             "last": self.last,
+            "graph": self.graph,
         }
 
 
@@ -66,13 +70,13 @@ def snapshot() -> dict | None:
     return _current.snapshot() if _current else None
 
 
-def start(g: Graph, emit: Emit) -> Run:
+def start(g: Graph, emit: Emit, graph_json: dict | None = None) -> Run:
     """런을 만들고 실행부에 넘긴다. 이미 돌고 있으면 거부."""
     global _current
     if _current is not None and _current.status == "running":
         raise RunBusy(_current.id)
 
-    run = Run(id=uuid4().hex[:8])
+    run = Run(id=uuid4().hex[:8], graph=graph_json)
     _current = run
 
     def on_event(ev: Event) -> None:
@@ -126,8 +130,9 @@ if __name__ == "__main__":
         on_event({"type": "metric", "step": 1, "epoch": 1, "loss": 2.3})
 
     _EXECUTOR = fake
-    r = start(fake_graph, events.append)
+    r = start(fake_graph, events.append, {"nodes": [], "edges": []})
     assert r.status == "running"
+    assert snapshot()["graph"] == {"nodes": [], "edges": []}, "런은 자기가 돌고 있는 그래프를 안다"
     assert r.info["device"] == "cpu"
     assert r.last["loss"] == 2.3
     assert [e["type"] for e in events] == ["start", "metric"]
