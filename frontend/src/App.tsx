@@ -4,6 +4,7 @@ import Canvas from "./Canvas";
 import { Inspector, NodeLibrary, Toolbar } from "./panels";
 import { graphTemporal } from "./graph/graphStore";
 import LossChart from "./run/LossChart";
+import ChatPanel from "./ai/ChatPanel";
 import { connect } from "./run/runStore";
 
 /**
@@ -36,6 +37,7 @@ export default function App() {
             <LossChart />
           </div>
           <Inspector />
+          <ChatPanel />
         </div>
       </div>
     </ReactFlowProvider>

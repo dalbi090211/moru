@@ -5,6 +5,7 @@ import type {
   LinearNode,
   MaxPool2DNode,
   ReLUNode,
+  SetParam,
 } from "../types.gen";
 
 /**
@@ -107,7 +108,8 @@ export function defaultParams(kind: NodeKind): NodeData["params"] {
 }
 
 /** 입력창 문자열 -> 파라미터 값. 못 읽으면 undefined (편집을 버린다). */
-export function parseParam(spec: ParamSpec, raw: string): unknown {
+/** 못 읽었으면 undefined. 성공하면 set_param이 그대로 받는 타입이다 — 생성 스키마에서 가져온다. */
+export function parseParam(spec: ParamSpec, raw: string): SetParam["value"] | undefined {
   const text = raw.trim();
   if (spec.kind === "shape") {
     const dims = text.split(",").map((d) => Number(d.trim()));

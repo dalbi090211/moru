@@ -1,0 +1,177 @@
+"""자연어 -> command JSON.
+
+**PyTorch 코드도, 그래프 전체도 아니고 command를 뱉게 한다** (CLAUDE.md 1번).
+사람의 GUI 조작과 AI 편집이 같은 `applyCommand`를 타야 검증·undo·히스토리가
+AI 편집에도 공짜로 붙는다. 출력 스키마는 `backend/commands.py`의 `Command`
+그대로라서, op를 추가하면 여기 프롬프트를 안 고쳐도 모델이 쓸 수 있게 된다.
+
+애매한 요청이면 바로 적용하지 않고 후보 2~3개를 돌려준다 (CLAUDE.md 9번).
+고르는 건 사람이다.
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from typing import get_args
+
+from pydantic import BaseModel, Field
+
+from commands import Command
+from schema import Graph, Node
+
+MODEL = "claude-opus-5"
+ROOT = Path(__file__).resolve().parent.parent.parent
+
+
+class AiUnavailable(Exception):
+    """키가 없거나 SDK가 안 깔렸다. 서버가 사람이 읽을 메시지로 바꿔서 돌려준다."""
+
+
+class Proposal(BaseModel):
+    label: str = Field(description="버튼에 뜰 짧은 이름. 예: 'conv 2개 추가'")
+    reason: str = Field(description="왜 이렇게 하는지 한 줄. 후보가 여럿일 때 고르는 근거가 된다.")
+    commands: list[Command] = Field(description="순서대로 적용된다. 통째로 undo 한 칸이 된다.")
+
+
+class Reply(BaseModel):
+    message: str = Field(description="사람에게 하는 말. 후보 설명이 아니라 대화체 한두 문장.")
+    proposals: list[Proposal] = Field(
+        description="편집 후보. 요청이 명확하면 1개, 애매하면 2~3개. 편집이 필요 없으면 빈 리스트."
+    )
+
+
+# ── 프롬프트 ──────────────────────────────────────────────────────────
+
+
+def _type_name(annotation) -> str:
+    # list[int]는 __name__이 "list"라 차원이 사라진다. 제네릭은 str()이 낫다.
+    if get_args(annotation):
+        return str(annotation).replace("typing.", "")
+    return getattr(annotation, "__name__", None) or str(annotation)
+
+
+def _node_catalog() -> str:
+    """노드 목록을 스키마에서 뽑는다. 손으로 적으면 노드를 추가할 때마다 어긋난다."""
+    lines = []
+    for model in get_args(get_args(Node)[0]):  # Annotated[Union[...], Field] -> 멤버들
+        kind = get_args(model.model_fields["type"].annotation)[0]  # Literal["conv2d"] -> "conv2d"
+        params = []
+        for name, field in model.model_fields.items():
+            if name in ("id", "ui", "type"):
+                continue
+            default = "" if field.is_required() else f" = {field.default!r}"
+            params.append(f"{name}: {_type_name(field.annotation)}{default}")
+        lines.append(f"- {kind}({', '.join(params) or '파라미터 없음'})")
+    return "\n".join(lines)
+
+
+SYSTEM = """너는 신경망 그래프 에디터의 편집 도우미다. 사용자의 말을 편집 command로 바꾼다.
+
+## 노드 종류
+{catalog}
+
+`input`은 shape을 직접 들고 있는 시작점이다(배치 차원 제외). `flatten`은 전부 곱해서 1D로,
+`linear`는 1D만 받고, `conv2d`/`maxpool2d`는 3D(C,H,W)만 받는다.
+
+## 그래프 규칙 — 어기면 앱이 command를 거부한다
+- 노드당 입력은 **1개**다. 이미 입력이 있는 노드에 또 연결할 수 없다 (다입력 노드는 아직 없다).
+- 사이클을 만들 수 없다.
+- 노드 id는 그래프 안에서 유일해야 한다. 새 노드는 `conv2`, `relu3`처럼 타입+숫자로 짓는다.
+- 새 노드에는 `ui` 좌표를 준다. 체인은 세로로 130씩 내려가고, 기존 노드와 안 겹치게 둔다.
+
+## command 고르는 법
+- 체인 중간에 끼워 넣는 건 `insert_nodes`다. `add_node` + `disconnect` + `connect` 세 개를
+  직접 쓰지 마라 — `insert_nodes`가 뒤쪽 연결까지 알아서 이어준다.
+- 파라미터만 바꾸는 건 `set_param`. 노드를 지웠다 다시 만들지 마라 (가중치와 무관하게 id가 바뀐다).
+- `move_node`는 사람이 드래그할 때 쓰는 것이다. 쓰지 마라.
+
+## 후보를 몇 개 낼지
+- "conv 2개 넣어줘", "출력 10으로" 처럼 **답이 하나면 후보 1개**를 낸다.
+- "정확도 올려줘", "화질 깔끔하게" 처럼 **답이 여럿이면 후보 2~3개**를 내고 사람이 고르게 한다.
+  후보끼리는 서로 다른 접근이어야 한다 (용량을 키운다 / 정규화를 넣는다 / 학습을 더 돌린다).
+- 편집이 필요 없는 질문이면 proposals를 비우고 message로만 답한다.
+
+shape이 안 맞는 편집은 앱이 거부하고 노드가 빨개진다. 낼 때 미리 계산해 봐라.
+한국어로 답한다."""
+
+
+def _context(graph: Graph, shapes: dict | None, error: str | None, run: dict | None) -> str:
+    """모델에게 주는 현재 상태. 그래프만으로는 진단 요청을 못 푼다 (CLAUDE.md 9번)."""
+    parts = [f"## 현재 그래프\n```json\n{graph.model_dump_json(indent=2, exclude_none=True)}\n```"]
+    if shapes:
+        parts.append("## 추론된 출력 shape\n" + "\n".join(f"- {k}: {v}" for k, v in shapes.items()))
+    if error:
+        parts.append(f"## 지금 이 그래프는 컴파일이 안 된다\n{error}")
+    if run:
+        last = run.get("last") or {}
+        parts.append(
+            "## 마지막 학습\n"
+            f"- 상태: {run.get('status')}\n"
+            f"- step {last.get('step')} / loss {last.get('loss')} / acc {last.get('acc')}\n"
+            # ponytail: 출력 샘플 이미지는 아직 sidecar가 안 만든다. 체커보드·뿌연 출력·
+            # 정규화 불일치는 이 숫자들만으론 구분이 안 된다 — 이미지가 붙으면 여기 얹는다.
+        )
+    return "\n\n".join(parts)
+
+
+# ── 호출 ──────────────────────────────────────────────────────────────
+
+
+def _load_env() -> None:
+    """.env에서 키를 읽는다. python-dotenv를 넣을 만큼의 일이 아니다.
+    Tauri 셸(11번)이 붙으면 OS 키체인으로 간다."""
+    path = ROOT / ".env"
+    if not path.exists():
+        return
+    for line in path.read_text(encoding="utf-8").splitlines():
+        key, sep, value = line.partition("=")
+        key = key.strip()
+        if sep and key and not key.startswith("#"):
+            os.environ.setdefault(key, value.strip().strip("\"'"))
+
+
+_client = None
+
+
+def _get_client():
+    global _client
+    if _client is not None:
+        return _client
+    _load_env()
+    try:
+        import anthropic
+    except ImportError as e:  # pragma: no cover - 의존성이 빠졌을 때만
+        raise AiUnavailable("anthropic SDK가 없다. `uv sync`를 돌려라.") from e
+    if not (os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN")):
+        raise AiUnavailable("ANTHROPIC_API_KEY가 없다. .env.example을 .env로 복사하고 키를 넣어라.")
+    _client = anthropic.Anthropic()
+    return _client
+
+
+Turn = dict  # {"role": "user"|"assistant", "content": str}
+
+
+def propose(
+    message: str,
+    graph: Graph,
+    history: list[Turn] | None = None,
+    shapes: dict | None = None,
+    error: str | None = None,
+    run: dict | None = None,
+) -> Reply:
+    """한 턴. 편집을 적용하지는 않는다 — 후보를 돌려줄 뿐이고 고르는 건 사람이다."""
+    client = _get_client()
+    messages = [*(history or []), {"role": "user", "content": f"{_context(graph, shapes, error, run)}\n\n## 요청\n{message}"}]
+
+    # 스키마는 output_format이 강제한다. Opus 5는 thinking이 기본으로 켜져 있어서 안 넘긴다.
+    response = client.messages.parse(
+        model=MODEL,
+        max_tokens=16000,
+        system=SYSTEM.format(catalog=_node_catalog()),
+        messages=messages,
+        output_format=Reply,
+    )
+    if response.stop_reason == "refusal":
+        raise AiUnavailable("모델이 응답을 거부했다.")
+    return response.parsed_output

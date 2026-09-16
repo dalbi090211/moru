@@ -15,7 +15,9 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
 
+import ai
 import runs
 from compile import GraphError, build_training, compile_graph
 from schema import Graph
@@ -82,6 +84,41 @@ def stop_run(run_id: str) -> dict:
 @app.get("/runs/current")
 def current_run() -> dict | None:
     return runs.snapshot()
+
+
+# ── AI ────────────────────────────────────────────────────────────────
+# 글루만 여기 있다. 프롬프트도 모델 호출도 ai/ 안에 있고, 코어는 ai/를 모른다.
+
+
+class EditRequest(BaseModel):
+    message: str
+    graph: Graph
+    history: list[dict] = []
+
+
+@app.post("/ai/edit")
+async def ai_edit(req: EditRequest) -> dict:
+    """자연어 -> command 후보. **적용하지 않는다** — 고르는 건 사람이다 (CLAUDE.md 9번).
+
+    그래프의 shape과 마지막 학습 결과를 같이 넘긴다. "정확도 올려줘" 같은 진단 요청은
+    그래프만 봐선 원인을 알 수 없다.
+    """
+    try:
+        model, shapes = compile_graph(req.graph)
+        inferred, broken = {nid: list(s) for nid, s in shapes.items()}, None
+    except GraphError as e:
+        # 고쳐달라는 요청이 바로 이 상태에서 온다. 막지 말고 오류를 재료로 넘긴다.
+        inferred, broken = None, str(e)
+
+    try:
+        # 모델 호출은 동기 SDK다. 스레드로 보내지 않으면 응답 기다리는 동안
+        # 이벤트 루프가 멈춰서 학습 metric 스트림이 끊긴다.
+        reply = await asyncio.to_thread(
+            ai.propose, req.message, req.graph, req.history, inferred, broken, runs.snapshot()
+        )
+    except ai.AiUnavailable as e:
+        raise HTTPException(503, str(e)) from e
+    return reply.model_dump()
 
 
 async def _pump(sock: WebSocket, q: asyncio.Queue[Event]) -> None:

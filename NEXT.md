@@ -1,15 +1,19 @@
 # 현재 상태
 
-빌드 순서 **1~7번 완료**, 다음은 **8번 (채팅 패널 → AI 편집)**.
+빌드 순서 **1~8번 완료**, 다음은 **9번 (버전 히스토리)**.
 
 ```bash
 cd frontend && npm run build && npm run check && npm run lint
 cd backend  && uv run python compile.py          # 자체 점검 + shape 대조표
 cd backend  && uv run python runs.py             # 런 상태 기계 자체 점검
+cd backend  && uv run python -m ai.check         # 프롬프트 조립 + 출력 스키마 (키 불필요)
 cd backend  && uv run python train.py ../examples/mnist_cnn.graph.json --check
 ```
 
 전부 초록인 상태에서 시작할 것.
+
+AI 편집을 쓰려면 `.env.example`을 `.env`로 복사하고 `ANTHROPIC_API_KEY`를 넣는다.
+키가 없으면 `/ai/edit`이 503으로 이유를 돌려주고 나머지 앱은 그대로 돈다.
 
 앱을 띄우려면 sidecar와 프론트를 각각 올린다 (Tauri 셸은 아직 없다 — 11번):
 
@@ -31,16 +35,17 @@ cd frontend && npm run dev
 | 5 | Inspector (spec에서 폼 자동 생성) | `frontend/src/panels.tsx` |
 | 6 | 패널 레이아웃 | `App.tsx` — **flex 3단. dockview 아님** |
 | 7 | WS + 학습 metric 스트리밍 + 차트 | `backend/server.py`, `runs.py`, `frontend/src/run/` |
+| 8 | 채팅 패널 → AI 편집 | `backend/ai/`, `frontend/src/ai/` |
 
 노드 6종: input, conv2d, relu, maxpool2d, flatten, linear.
 `examples/mnist_mlp.graph.json`, `mnist_cnn.graph.json` 둘 다 UI에서 열리고 학습도 된다.
 
 ### 6번은 축소판이다
 
-dockview/react-mosaic 없이 그냥 flex 3단(라이브러리 · 캔버스 · Inspector)이다.
-패널을 떼어내거나 재배치할 수 없다. 7번의 차트 패널은 캔버스 아래 고정 높이로 붙였고
-아직 버틴다. 8번 채팅 패널까지 고정 배치로 되면 dockview는 계속 미룬다.
-창을 나누고 싶어지는 순간 도입.
+dockview/react-mosaic 없이 그냥 flex 4단(라이브러리 · 캔버스+차트 · Inspector · 채팅)이다.
+패널을 떼어내거나 재배치할 수 없다. 7번 차트는 캔버스 아래 고정 높이, 8번 채팅은 오른쪽 끝
+고정 폭으로 붙였고 아직 버틴다. **창을 나누고 싶어지는 순간** dockview를 도입한다 —
+좁은 화면에서 4단이 먼저 깨질 것이다.
 
 ### 7번은 이렇게 생겼다
 
@@ -70,6 +75,31 @@ dockview/react-mosaic 없이 그냥 flex 3단(라이브러리 · 캔버스 · In
 | `frontend/src/run/runStore.ts` | 구독 + 런 상태. **zundo 없음** |
 | `frontend/src/run/LossChart.tsx` | uPlot. React 렌더 사이클 밖 |
 
+### 8번은 이렇게 생겼다
+
+**AI는 command JSON을 뱉는다.** PyTorch 코드도, 그래프 전체도 아니다 (CLAUDE.md 1번).
+사람의 GUI 조작과 AI 편집이 같은 `applyCommand`를 타므로 검증·undo·히스토리가 공짜로 붙는다.
+
+- **`Command` 유니온이 pydantic으로 옮겨졌다** (`backend/commands.py` → `types.gen.ts`).
+  AI에게 주는 출력 스키마와 프론트가 적용하는 타입이 같아야 해서, 손으로 두 벌 두면
+  AI 편집이 조용히 깨진다. op를 추가하면 `npm run gen:types` 후 `applyCommand`에서 컴파일 에러가 난다.
+- 출력은 `messages.parse(output_format=Reply)`로 **스키마가 강제된다**. 안 그러면 계속 깨진다.
+- **적용하지 않고 후보를 돌려준다.** 애매한 요청이면 2~3개, 명확하면 1개, 편집이
+  필요 없으면 0개 (CLAUDE.md 9번). 고르는 건 사람이고, 한 후보의 command 전부가
+  `run(...cmds)` 한 번으로 들어가 **Ctrl+Z 한 번에 통째로** 되돌아간다.
+- 거부된 후보의 이유는 `graphStore.error`에 담겨 채팅 패널에 뜬다 (사이클, 중복 id, shape 불일치).
+- 프롬프트에 그래프 + 추론된 shape + **마지막 학습 결과**를 같이 넘긴다. 컴파일이 안 되는
+  그래프면 그 오류도 재료로 넘긴다 — "고쳐줘"가 바로 그 상태에서 온다.
+- 모델은 `claude-opus-5`. 호출은 `asyncio.to_thread`로 보낸다 (동기 SDK라 이벤트 루프를 막으면
+  학습 metric 스트림이 끊긴다).
+
+| 어디 | 뭘 아는가 |
+|---|---|
+| `backend/commands.py` | 편집 명령 타입. **코어다** — ai/를 떼어내도 남는다 |
+| `backend/ai/agent.py` | 프롬프트 + 모델 호출. 코어는 이 패키지를 import하지 않는다 |
+| `frontend/src/ai/sessionStore.ts` | 대화 + 후보 적용. **zundo 없음** |
+| `frontend/src/ai/ChatPanel.tsx` | 채팅 UI. 후보를 보여주기만 하고 적용은 사람이 누른다 |
+
 ---
 
 ## 깨면 안 되는 것
@@ -94,6 +124,12 @@ dockview/react-mosaic 없이 그냥 flex 3단(라이브러리 · 캔버스 · In
   런의 진실은 서버의 `runs._current`다.
 - **학습 실행부는 `runs.py`의 `_EXECUTOR` 한 줄 뒤에 있다.** "로컬 스레드에서 돈다"는 가정을
   다른 데 박지 말 것. 나중에 런 단위 분산(워커 여러 대)으로 갈아끼울 자리다.
+- **`Command`를 TS에서 손으로 쓰지 않는다.** `backend/commands.py`가 진실 공급원이고
+  `types.gen.ts`는 생성물이다. AI에게 주는 출력 스키마와 같은 것이어야 한다 — 두 벌이 되면
+  AI가 뱉은 op를 프론트가 모르는 상태가 조용히 생긴다.
+- **AI 레이어는 한 방향 의존이다.** `ai/` -> 코어만 있고 반대는 없다. `backend/ai/`와
+  `frontend/src/ai/`를 통째로 지워도 에디터와 학습이 돌아야 한다 (오픈코어 여지, CLAUDE.md 10번).
+- **AI 편집도 `run(...cmds)`를 탄다.** 스토어를 직접 만지는 지름길을 만들지 말 것.
 - **`train()`은 한 벌뿐이다.** 서버가 자기 루프를 따로 가지면 CLI에서 되는 게 UI에서 안 된다.
 - **학습 중 그래프 편집을 막지 않는다.** 학습 도는 중에도 AI한테 "이거 고쳐줘"를 할 수 있어야
   한다(8번). 돌고 있는 런은 시작 시점 그래프로 끝까지 가고, 편집은 다음 런부터 반영된다.
@@ -121,8 +157,24 @@ handleBounds가 없어 연결 히트테스트도 실패한다. React Flow 버그
 ## 알려진 구멍
 
 - 파라미터 값 검증이 클라이언트에 없다 (zod 미설치). spec의 `min`만 본다. 최종 검증은 pydantic.
-- command 레이어는 shape을 거부하지 않는다. 트랜잭션 중간 상태가 일시적으로 안 맞을 수 있어서.
-  대신 노드가 빨갛게 된다. **AI 편집(8번)이 붙으면 이 판단을 다시 볼 것.**
+- **command 레이어는 여전히 shape을 거부하지 않는다.** 트랜잭션 중간 상태가 일시적으로
+  안 맞을 수 있어서다. AI가 shape이 안 맞는 편집을 내면 그대로 들어가고 노드가 빨개진다.
+  구조(사이클·중복 id·다중 입력)는 거부되므로 최악은 아니고, 학습 시작할 때 서버가 또 잡는다.
+  그래도 후보를 누른 순간 캔버스가 빨개지는 건 나쁜 경험이다 — 적용 전에 `connectionError`로
+  미리 걸러 "이 후보는 shape이 안 맞는다"를 보여주는 게 다음 개선이다.
+- **실제 모델 호출은 아직 한 번도 안 해봤다.** 키가 없는 환경에서 만들었다. 검증된 것은
+  프롬프트 조립, 출력 스키마(`ai/check.py`), 키 없을 때의 503, 그리고 가짜 응답을 넣었을 때의
+  채팅 → 후보 → `applyCommand` → undo 경로다. **키를 넣고 첫 요청을 한 번 해볼 것** —
+  특히 `messages.parse`가 돌려주는 `parsed_output`이 `Reply`로 풀리는지, 후보가 실제로
+  1개/2~3개로 갈리는지.
+- **AI 응답 지연에 타임아웃이 없다.** 느리면 "생각 중…"이 계속 떠 있고 취소도 못 한다.
+- **대화는 새로고침하면 사라진다.** `sessionStore`는 메모리에만 있다.
+- 지난 대화는 마지막 10턴만 모델에 넘긴다. 후보 JSON은 안 넘긴다 (말만).
+- **로컬 모델(ollama)은 아직 없다.** API 모델뿐이다. 붙일 때 GPU 경합을 봐야 한다 —
+  `runStore`의 `run.status === "running"`이면 API로 넘기거나 LLM을 언로드한다.
+- **출력 샘플 이미지가 없다.** "화질 깔끔하게" 같은 진단 요청에 loss·acc 숫자만 넘어간다.
+  체커보드·뿌연 출력·정규화 불일치는 숫자만으론 구분이 안 된다 (CLAUDE.md 9번).
+  sidecar가 샘플을 PNG로 뽑아 주면 `ai/agent.py:_context`에 얹으면 된다.
 - 자동 배치는 깊이×세로 한 칸짜리다. Inception 브랜치가 굵어지면 겹친다 → dagre.
 - 저장은 브라우저 다운로드다. Tauri 셸이 붙으면 파일 다이얼로그로 교체.
 - 다입력 노드(Add/Concat)가 없다. 노드당 입력 1개를 스키마·컴파일러·command가 모두 가정한다.
@@ -135,31 +187,15 @@ handleBounds가 없어 연결 히트테스트도 실패한다. React Flow 버그
 
 ---
 
-## 다음: 8번 — 채팅 패널 → AI 편집
+## 다음: 9번 — 버전 히스토리 (그래프 스냅샷 + 체크포인트 페어링)
 
-### 순서
+런은 이미 `Run.graph`로 자기가 돌고 있는 그래프를 들고 있다. 여기에 가중치를 쌍으로
+붙이면 된다. **쌍이 아니면 롤백해도 가중치가 안 맞아 무의미하다** (CLAUDE.md 알려진 함정).
 
-1. **AI 레이어를 처음부터 별도 모듈로.** `backend/ai/` (또는 `frontend/src/ai/`) 밖으로
-   새지 않게 한다. 나중에 오픈코어로 떼어낼 여지 (CLAUDE.md 10번).
-2. **AI는 command JSON을 뱉는다.** PyTorch 코드도, 그래프 전체도 아니다.
-   `frontend/src/graph/commands.ts`의 `Command` 유니온이 그대로 출력 스키마다 —
-   사람의 GUI 조작과 AI 편집이 같은 `applyCommand`를 타야 검증·undo가 공짜로 따라온다.
-3. **여러 command는 `apply(...cmds)` 한 번으로.** Ctrl+Z 한 번에 통째로 되돌아간다.
-   `loadGraph`가 이미 그렇게 쓴다.
-4. API 모델(anthropic/openai) 먼저. 로컬(ollama)은 그 다음 —
-   structured output으로 JSON 스키마를 강제하지 않으면 계속 깨진다.
-5. 채팅 상태는 `sessionStore`. **zundo 걸지 않는다** (대화가 Ctrl+Z에 되감긴다).
-
-### 주의
-
-- **command 레이어는 shape을 거부하지 않는다.** 지금은 노드가 빨개질 뿐이다.
-  AI가 이상한 편집을 하면 그대로 들어간다는 뜻이라, 8번에서 이 판단을 다시 봐야 한다.
-- **진단 요청은 그래프만으론 못 푼다** (CLAUDE.md 9번). "화질 깔끔하게" 같은 요청엔
-  loss 곡선·메트릭·**출력 샘플 이미지**를 같이 넘긴다. 체커보드, 뿌연 출력, 정규화 불일치,
-  학습 부족이 그래프상으로는 전부 똑같이 생겼다. 샘플 이미지는 아직 sidecar가 안 만든다.
-- 애매한 요청은 바로 적용하지 말고 **후보 2~3개를 제안**해서 사람이 고르게 한다.
-- **GPU 경합**: 학습 중 로컬 LLM을 부르면 OOM이거나 학습이 기어간다.
-  `runStore`의 `run.status === "running"`을 보고 API 모델로 넘기거나 LLM을 언로드한다.
+- 체크포인트는 커밋하지 않는다 (`.gitignore`의 `*.pt`, `checkpoints/`).
+- 지금 끝난 런은 메모리에만 남는다. 서버를 재시작하면 사라진다 — 여기부터 손대야 한다.
+- AI 편집이 붙었으니 "이 버전으로 되돌려줘"도 결국 command가 아니라 스냅샷 복원이다.
+  command로 표현하려 들지 말 것.
 
 ---
 

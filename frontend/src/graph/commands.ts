@@ -1,6 +1,8 @@
-import type { Edge, Graph } from "../types.gen.ts";
+import type { Command, Edge, Graph } from "../types.gen.ts";
 import { NODE_SPECS, defaultParams, type NodeKind } from "../nodes/specs.ts";
 import type { NodeUI } from "../types.gen.ts";
+
+export type { Command };
 
 /**
  * 그래프 편집은 예외 없이 여기를 거친다.
@@ -14,14 +16,12 @@ export type GraphNode = Graph["nodes"][number];
 export type NodeId = string;
 export type GraphState = { nodes: GraphNode[]; edges: Edge[] };
 
-export type Command =
-  | { op: "add_node"; node: GraphNode }
-  | { op: "insert_nodes"; after: NodeId; nodes: GraphNode[] }
-  | { op: "connect"; src: NodeId; dst: NodeId }
-  | { op: "disconnect"; src: NodeId; dst: NodeId }
-  | { op: "set_param"; id: NodeId; key: string; value: unknown }
-  | { op: "move_node"; id: NodeId; x: number; y: number }
-  | { op: "delete"; ids: NodeId[] };
+/**
+ * `Command`는 `backend/commands.py`에서 생성된다 (위에서 re-export).
+ * 여기서 손으로 다시 쓰지 않는다 — AI가 같은 스키마를 출력 포맷으로 받아야 해서
+ * 양쪽이 어긋나면 AI 편집이 조용히 깨진다. op를 추가하려면 pydantic 쪽을 고치고
+ * `npm run gen:types`를 돌리면, 아래 applyCommand의 switch에서 컴파일 에러가 난다.
+ */
 
 export class CommandError extends Error {}
 

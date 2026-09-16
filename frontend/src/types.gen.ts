@@ -5,6 +5,23 @@
  * and run json-schema-to-typescript to regenerate this file.
  */
 
+/**
+ * RootModel인 이유: json2ts가 이름 붙은 `Command` 타입으로 뽑으려면
+ * 유니온이 $defs에 따로 서 있어야 한다. 인라인되면 TS에 이름이 안 남는다.
+ */
+export type Command = AddNode | InsertNodes | Connect | Disconnect | SetParam | MoveNode | Delete;
+
+/**
+ * gen:types 전용 껍데기. Graph와 Command를 한 파일로 뽑으려고 있다.
+ *
+ * json2ts는 입력 하나당 파일 하나를 뱉으므로, 둘을 $defs에 같이 세우려면
+ * 둘 다 참조하는 루트가 필요하다. types.gen.ts에 남는 `Root` 인터페이스는
+ * 아무도 안 쓰는 부산물이다.
+ */
+export interface Root {
+  graph: Graph;
+  command: Command;
+}
 export interface Graph {
   nodes: (InputNode | Conv2DNode | LinearNode | ReLUNode | MaxPool2DNode | FlattenNode)[];
   edges?: Edge[];
@@ -65,4 +82,45 @@ export interface TrainConfig {
   epochs?: number;
   batch_size?: number;
   lr?: number;
+}
+export interface AddNode {
+  op: "add_node";
+  node: InputNode | Conv2DNode | LinearNode | ReLUNode | MaxPool2DNode | FlattenNode;
+}
+/**
+ * after 노드 뒤에 체인을 끼워 넣는다. "여기 conv 2개 넣어줘"가 이걸로 온다.
+ */
+export interface InsertNodes {
+  op: "insert_nodes";
+  after: string;
+  nodes: (InputNode | Conv2DNode | LinearNode | ReLUNode | MaxPool2DNode | FlattenNode)[];
+}
+export interface Connect {
+  op: "connect";
+  src: string;
+  dst: string;
+}
+export interface Disconnect {
+  op: "disconnect";
+  src: string;
+  dst: string;
+}
+export interface SetParam {
+  op: "set_param";
+  id: string;
+  key: string;
+  value: number | number[] | null;
+}
+/**
+ * 캔버스 좌표만 바꾼다. 사람이 드래그할 때 쓰는 것이고 AI는 쓸 일이 없다.
+ */
+export interface MoveNode {
+  op: "move_node";
+  id: string;
+  x: number;
+  y: number;
+}
+export interface Delete {
+  op: "delete";
+  ids: string[];
 }
