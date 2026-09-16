@@ -12,8 +12,9 @@ cd backend  && uv run python train.py ../examples/mnist_cnn.graph.json --check
 
 전부 초록인 상태에서 시작할 것.
 
-AI 편집을 쓰려면 `.env.example`을 `.env`로 복사하고 `ANTHROPIC_API_KEY`를 넣는다.
-키가 없으면 `/ai/edit`이 503으로 이유를 돌려주고 나머지 앱은 그대로 돈다.
+AI 편집을 쓰려면 `backend/.env.example`을 `backend/.env`로 복사하고 `ANTHROPIC_API_KEY`를
+채운다 (키는 이것 하나뿐이다). sidecar만 읽으므로 프론트 번들에는 안 들어간다.
+키가 없거나 비어 있으면 `/ai/edit`이 503으로 이유를 돌려주고 나머지 앱은 그대로 돈다.
 
 앱을 띄우려면 sidecar와 프론트를 각각 올린다 (Tauri 셸은 아직 없다 — 11번):
 

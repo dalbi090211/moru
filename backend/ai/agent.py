@@ -21,7 +21,9 @@ from commands import Command
 from schema import Graph, Node
 
 MODEL = "claude-opus-5"
-ROOT = Path(__file__).resolve().parent.parent.parent
+# backend/ 안이다. sidecar만 키를 읽으므로 읽는 쪽 옆에 둔다 — 루트에도 두면
+# 어느 쪽이 먹는지 헷갈린다.
+BACKEND = Path(__file__).resolve().parent.parent
 
 
 class AiUnavailable(Exception):
@@ -119,9 +121,10 @@ def _context(graph: Graph, shapes: dict | None, error: str | None, run: dict | N
 
 
 def _load_env() -> None:
-    """.env에서 키를 읽는다. python-dotenv를 넣을 만큼의 일이 아니다.
+    """backend/.env에서 키를 읽는다. python-dotenv를 넣을 만큼의 일이 아니다.
+    이미 환경변수에 있으면 그쪽이 이긴다 (setdefault).
     Tauri 셸(11번)이 붙으면 OS 키체인으로 간다."""
-    path = ROOT / ".env"
+    path = BACKEND / ".env"
     if not path.exists():
         return
     for line in path.read_text(encoding="utf-8").splitlines():
@@ -144,7 +147,9 @@ def _get_client():
     except ImportError as e:  # pragma: no cover - 의존성이 빠졌을 때만
         raise AiUnavailable("anthropic SDK가 없다. `uv sync`를 돌려라.") from e
     if not (os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN")):
-        raise AiUnavailable("ANTHROPIC_API_KEY가 없다. .env.example을 .env로 복사하고 키를 넣어라.")
+        raise AiUnavailable(
+            "ANTHROPIC_API_KEY가 없다. backend/.env.example을 backend/.env로 복사하고 키를 넣어라."
+        )
     _client = anthropic.Anthropic()
     return _client
 

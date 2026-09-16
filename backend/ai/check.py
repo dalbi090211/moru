@@ -5,9 +5,13 @@
 """
 
 import json
+import os
+import pathlib
+import tempfile
 
 from anthropic.lib._parse._transform import transform_schema
 
+from ai import agent
 from ai.agent import SYSTEM, Reply, _context, _node_catalog
 from schema import Graph
 
@@ -73,5 +77,32 @@ assert "컴파일이 안 된다" not in ctx
 
 broken = _context(g, None, "'fc1'(linear)는 1D 입력이 필요하다", None)
 assert "컴파일이 안 된다" in broken and "마지막 학습" not in broken
+
+# ── .env 읽기 ────────────────────────────────────────────────────────
+# 키를 못 읽으면 앱이 아니라 사용자가 헤맨다. 주석/빈 줄/따옴표를 여기서 못 넘기면
+# "분명히 넣었는데 503"이 된다.
+with tempfile.TemporaryDirectory() as tmp:
+    agent.BACKEND = pathlib.Path(tmp)
+    (agent.BACKEND / ".env").write_text(
+        '# 주석\n\nMORU_CHECK_KEY="따옴표 안"\nMORU_CHECK_PLAIN=값\nMORU_CHECK_EQ=a=b\n',
+        encoding="utf-8",
+    )
+    os.environ["MORU_CHECK_EXISTING"] = "환경변수가_이긴다"
+    (agent.BACKEND / ".env").write_text(
+        (agent.BACKEND / ".env").read_text(encoding="utf-8") + "MORU_CHECK_EXISTING=파일이_졌다\n",
+        encoding="utf-8",
+    )
+    agent._load_env()
+
+assert os.environ["MORU_CHECK_KEY"] == "따옴표 안", "따옴표가 안 벗겨졌다"
+assert os.environ["MORU_CHECK_PLAIN"] == "값"
+assert os.environ["MORU_CHECK_EQ"] == "a=b", "값 안의 =에서 잘렸다"
+assert os.environ["MORU_CHECK_EXISTING"] == "환경변수가_이긴다", "setdefault가 아니다"
+assert "# 주석" not in os.environ
+
+# 파일이 없어도 조용히 넘어간다 (.env는 선택이다 — 환경변수로 export해도 된다)
+with tempfile.TemporaryDirectory() as tmp:
+    agent.BACKEND = pathlib.Path(tmp)
+    agent._load_env()
 
 print("ai/check.py OK")
