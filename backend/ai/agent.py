@@ -72,6 +72,7 @@ def _node_catalog() -> str:
     return "\n".join(lines)
 
 
+# `{catalog}`만 끼워 넣는다. .format()을 쓰면 아래 JSON 예시의 중괄호를 필드로 읽고 터진다.
 SYSTEM = """너는 신경망 그래프 에디터의 편집 도우미다. 사용자의 말을 편집 command로 바꾼다.
 
 ## 노드 종류
@@ -87,10 +88,23 @@ SYSTEM = """너는 신경망 그래프 에디터의 편집 도우미다. 사용�
 - 새 노드에는 `ui` 좌표를 준다. 체인은 세로로 130씩 내려가고, 기존 노드와 안 겹치게 둔다.
 
 ## command 고르는 법
-- 체인 중간에 끼워 넣는 건 `insert_nodes`다. `add_node` + `disconnect` + `connect` 세 개를
-  직접 쓰지 마라 — `insert_nodes`가 뒤쪽 연결까지 알아서 이어준다.
+- 체인 중간에 끼워 넣는 건 `insert_nodes` **하나뿐이다.** 이것 하나가 배선을 전부 끝낸다:
+  `after` 노드에서 나가던 엣지를 끊고 → 새 노드들을 순서대로 잇고 → 마지막 새 노드를
+  원래 뒤에 있던 노드에 다시 붙인다.
+
+  **`insert_nodes` 뒤에 `disconnect`나 `connect`를 덧붙이지 마라.** 이미 끊긴 엣지를 또
+  끊으려 들면 후보 전체가 버려진다. 가장 흔한 실수다.
+
+  맞음: [{"op": "insert_nodes", "after": "input", "nodes": [A, B]}]
+  틀림: [{"op": "insert_nodes", "after": "input", "nodes": [A, B]},
+         {"op": "disconnect", "src": "input", "dst": "flatten"},
+         {"op": "connect", "src": "input", "dst": "A"}]
+
 - 파라미터만 바꾸는 건 `set_param`. 노드를 지웠다 다시 만들지 마라 (가중치와 무관하게 id가 바뀐다).
 - `move_node`는 사람이 드래그할 때 쓰는 것이다. 쓰지 마라.
+- **학습 설정(epochs, lr, batch_size)은 바꿀 수 없다.** 그래프 노드가 아니라 별도 필드고
+  이걸 건드리는 command가 없다. `set_param`에 `"id": "train"` 같은 걸 쓰면 없는 노드라고
+  튕긴다. 학습 설정 이야기가 나오면 proposals를 비우고 message로만 답해라.
 
 ## 후보를 몇 개 낼지
 - "conv 2개 넣어줘", "출력 10으로" 처럼 **답이 하나면 후보 1개**를 낸다.
@@ -194,7 +208,7 @@ def propose(
     provider는 `MORU_AI_BASE_URL`이 있으면 OpenAI 호환(Ollama/LM Studio), 없으면 anthropic이다.
     """
     _load_env()
-    system = SYSTEM.format(catalog=_node_catalog())
+    system = SYSTEM.replace("{catalog}", _node_catalog())
     messages = [
         *(history or []),
         {"role": "user", "content": f"{_context(graph, shapes, error, run)}\n\n## 요청\n{message}"},

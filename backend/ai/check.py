@@ -22,9 +22,14 @@ for kind in ("input", "conv2d", "linear", "relu", "maxpool2d", "flatten"):
 assert "shape: list[int]" in catalog, f"list[int]의 차원이 사라졌다:\n{catalog}"
 assert "kernel_size: int = 3" in catalog, f"기본값이 안 붙었다:\n{catalog}"
 
-prompt = SYSTEM.format(catalog=catalog)
+# .format()이 아니라 .replace()다 — 프롬프트 안의 JSON 예시 중괄호를 필드로 읽으면 터진다.
+prompt = SYSTEM.replace("{catalog}", catalog)
 assert "{catalog}" not in prompt
-assert "insert_nodes" in prompt
+assert "- conv2d(" in prompt, "카탈로그가 안 끼워졌다"
+assert '{"op": "insert_nodes"' in prompt, "insert_nodes 예시가 사라졌다"
+# 측정된 실패 두 가지를 프롬프트가 실제로 말하고 있는가
+assert "덧붙이지 마라" in prompt, "insert_nodes 뒤 중복 배선 경고가 없다"
+assert "학습 설정" in prompt, "epochs/lr은 못 바꾼다는 말이 없다"
 
 # ── 출력 스키마가 structured output이 받는 모양인가 ──────────────────
 # pydantic의 discriminated union은 oneOf로 나오는데 그건 지원 목록에 없다.
