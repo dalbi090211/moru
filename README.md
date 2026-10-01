@@ -6,6 +6,13 @@ A visual node editor for neural networks, with an AI that edits the graph
 shape)이 안 맞으면 연결이 거부되며, 학습을 돌리면 loss가 흐른다. 그 위에서
 "여기 conv 2개 넣어줘" 같은 말로 그래프를 고친다.
 
+![moru 스크린샷](docs/screenshot.png)
+
+위 화면은 "여기 conv 2개 넣어줘" 한 줄에 AI가 Conv2d 둘을 Input과 Flatten 사이에 끼워 넣은
+결과다. AI는 PyTorch 코드가 아니라 **편집 command를 뱉고**, 사람이 `적용`을 눌러야 들어간다.
+사람이 손으로 조작할 때와 같은 경로를 타므로 shape 검증과 Ctrl+Z가 그대로 붙는다 —
+`[32,28,28] → [64,28,28] → [50176]`이 즉시 다시 계산된 게 그래서다.
+
 ## 실행
 
 두 프로세스를 따로 띄운다. 터미널 두 개가 필요하다 (Tauri 셸이 붙으면 하나로 합쳐진다).

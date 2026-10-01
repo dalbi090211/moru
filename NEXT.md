@@ -128,6 +128,9 @@ dockview/react-mosaic 없이 그냥 flex 4단(라이브러리 · 캔버스+차�
 새 세션이 무심코 되돌리기 쉬운 것들. 전부 이유가 있어서 그렇게 돼 있다.
 
 - **그래프 편집은 `applyCommand`만 거친다.** 스토어 직접 수정 금지. AI 편집(8번)이 같은 길을 타야 한다.
+- **`placeNew`는 노드 객체를 제자리에서 고치지 않는다.** `applyCommand`가 draft에 밀어넣은
+  노드는 바깥에서 온 얼린 객체일 수 있어서 `n.ui = ...`가 "object is not extensible"로 터진다.
+  좌표를 Map에 모았다가 `g.nodes`를 통째로 갈아끼운다.
 - **`types.gen.ts`는 손으로 고치지 않는다.** 스키마를 바꿨으면 `npm run gen:types`.
 - **shape 공식은 `compile.py`와 `shapes.ts` 양쪽에 있다.** 한쪽만 고치면 캔버스에서는 연결되는데 학습이 터진다.
   `examples/shape_cases.json`을 양쪽 테스트가 같이 돌리므로, 공식을 바꾸면 그쪽 테스트가 먼저 깨진다.
@@ -218,6 +221,9 @@ handleBounds가 없어 연결 히트테스트도 실패한다. React Flow 버그
   체커보드·뿌연 출력·정규화 불일치는 숫자만으론 구분이 안 된다 (CLAUDE.md 9번).
   sidecar가 샘플을 PNG로 뽑아 주면 `ai/agent.py:_context`에 얹으면 된다.
 - 자동 배치는 깊이×세로 한 칸짜리다. Inception 브랜치가 굵어지면 겹친다 → dagre.
+  `loadGraph`는 `autoLayout`, command 경로는 `placeNew`가 받는다. **둘 다 좌표가 이미 있으면
+  안 건드린다.** `placeNew`는 새 노드를 상류의 가장 가까운 '놓인' 노드 아래에 놓고 그 아래
+  체인을 밀어낸다 — 중간 삽입이 앞뒤 사이에 끼는 모양이 된다.
 - 저장은 브라우저 다운로드다. Tauri 셸이 붙으면 파일 다이얼로그로 교체.
 - 다입력 노드(Add/Concat)가 없다. 노드당 입력 1개를 스키마·컴파일러·command가 모두 가정한다.
   GoogLeNet/ResNet을 하려면 여기부터 손대야 한다 (빌드 순서와 별건).

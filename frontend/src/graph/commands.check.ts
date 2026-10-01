@@ -6,7 +6,7 @@ import { applyCommand, CommandError, newNode, type Command, type GraphState } fr
 import { NODE_SPECS, parseParam, type ParamSpec } from "../nodes/specs.ts";
 import { loadGraph, toGraph, useGraphStore } from "./graphStore.ts";
 import { syncRFNodes } from "./rf.ts";
-import { autoLayout } from "./layout.ts";
+import { autoLayout, placeNew } from "./layout.ts";
 
 const node = (id: string, type: string, extra: object = {}) =>
   ({ id, type, ...extra }) as GraphState["nodes"][number];
@@ -245,5 +245,72 @@ assert.equal(parseParam(stride, ""), null, "기본값 있는 건 비우면 null 
 assert.deepEqual(parseParam(shapeSpec, "3, 32,32"), [3, 32, 32]);
 assert.equal(parseParam(shapeSpec, "3, 0"), undefined, "0 차원은 없다");
 assert.equal(parseParam(shapeSpec, ""), undefined);
+
+// ── 새 노드 자동 배치 ──
+// AI의 insert_nodes는 ui가 없는 노드를 만든다. 그대로 두면 전부 (0,0)에 겹친다.
+const placedAt = (nodes: GraphState["nodes"], edges: GraphState["edges"]) => {
+  const g: GraphState = structuredClone({ nodes, edges });
+  placeNew(g);
+  return Object.fromEntries(g.nodes.map((n) => [n.id, n.ui && [n.ui.x, n.ui.y]]));
+};
+
+const placedChain = [
+  node("a", "input", { shape: [1, 28, 28], ui: { x: 0, y: 0 } }),
+  node("b", "flatten", { ui: { x: 0, y: 130 } }),
+  node("c", "linear", { out_features: 10, ui: { x: 0, y: 260 } }),
+];
+const wired = [
+  { src: "a", dst: "b" },
+  { src: "b", dst: "c" },
+];
+
+// 좌표가 다 있으면 아무것도 안 건드린다
+assert.deepEqual(placedAt(placedChain, wired), { a: [0, 0], b: [0, 130], c: [0, 260] });
+
+// 중간 삽입: a -> n1 -> n2 -> b -> c. n들이 사이에 끼고 아래가 밀려난다
+assert.deepEqual(
+  placedAt(
+    [placedChain[0], node("n1", "relu"), node("n2", "relu"), placedChain[1], placedChain[2]],
+    [
+      { src: "a", dst: "n1" },
+      { src: "n1", dst: "n2" },
+      { src: "n2", dst: "b" },
+      { src: "b", dst: "c" },
+    ],
+  ),
+  { a: [0, 0], n1: [0, 130], n2: [0, 260], b: [0, 390], c: [0, 520] },
+  "삽입된 만큼 아래쪽이 내려가야 한다",
+);
+
+// 끝에 붙이면 밀 게 없다
+assert.deepEqual(
+  placedAt([...placedChain, node("d", "relu")], [...wired, { src: "c", dst: "d" }]),
+  { a: [0, 0], b: [0, 130], c: [0, 260], d: [0, 390] },
+);
+
+// 아래가 이미 충분히 떨어져 있으면 안 민다 (멀쩡한 배치를 흔들지 않는다)
+assert.deepEqual(
+  placedAt(
+    [placedChain[0], node("n1", "relu"), node("far", "flatten", { ui: { x: 0, y: 900 } })],
+    [
+      { src: "a", dst: "n1" },
+      { src: "n1", dst: "far" },
+    ],
+  ),
+  { a: [0, 0], n1: [0, 130], far: [0, 900] },
+);
+
+// 실제 경로: run()을 타도 자리가 잡힌다 (graphStore.apply가 placeNew를 부른다)
+useGraphStore.setState({ nodes: structuredClone(placedChain) as never, edges: [...wired] });
+useGraphStore.getState().run({
+  op: "insert_nodes",
+  after: "a",
+  nodes: [node("ins", "relu") as never],
+});
+assert.deepEqual(
+  Object.fromEntries(useGraphStore.getState().nodes.map((n) => [n.id, n.ui && [n.ui.x, n.ui.y]])),
+  { a: [0, 0], ins: [0, 130], b: [0, 260], c: [0, 390] },
+  "command 경로에도 배치가 걸려야 한다",
+);
 
 console.log("commands.check.ts OK");

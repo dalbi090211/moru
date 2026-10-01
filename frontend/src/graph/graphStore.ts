@@ -5,7 +5,7 @@ import { shallow } from "zustand/shallow";
 import { applyCommand, CommandError, newNode, type Command, type GraphState } from "./commands.ts";
 import type { NodeKind } from "../nodes/specs.ts";
 import type { Graph } from "../types.gen.ts";
-import { autoLayout } from "./layout.ts";
+import { autoLayout, placeNew } from "./layout.ts";
 
 /**
  * 그래프 상태. undo 대상은 이 스토어뿐이다.
@@ -34,6 +34,9 @@ export const useGraphStore = create<GraphStore>()(
       apply: (...cmds) =>
         set((draft) => {
           for (const cmd of cmds) applyCommand(draft, cmd);
+          // command가 ui 없는 노드를 만들 수 있다 (AI의 insert_nodes). 트랜잭션이
+          // 다 끝난 뒤 한 번만 놓는다 — 중간 상태마다 놓으면 자리가 요동친다.
+          placeNew(draft);
         }),
       run: (...cmds) => {
         try {
