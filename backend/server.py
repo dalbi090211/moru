@@ -2,6 +2,7 @@
 
     uv run python server.py                         (아래 __main__)
     uv run uvicorn server:app --reload --port 8765  (고치면서 띄워둘 때)
+    uv run python server.py --die-with-parent       (Tauri 셸이 띄울 때)
 
 엔진 브릿지(빌드 순서 12번)도 같은 포트에 붙는다. 127.0.0.1 하나로 끝낸다.
 
@@ -12,6 +13,10 @@ WS는 구독 전용이다. 런을 시작/중단하는 건 HTTP고, 그래서 런
 from __future__ import annotations
 
 import asyncio
+import os
+import sys
+import threading
+import time
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
@@ -179,8 +184,35 @@ async def subscribe(sock: WebSocket) -> None:
         pump.cancel()
 
 
+def die_with_parent() -> None:
+    """부모(Tauri 셸)가 죽으면 따라 죽는다. **단, 학습 중이면 끝날 때까지 기다린다.**
+
+    Windows에서 자식 프로세스는 부모가 죽어도 안 죽고, `uv run`이 중간에 끼어 있어서
+    uv를 죽여도 python이 고아로 남는다. 부모가 쥐고 있던 stdin 파이프가 닫히는 걸
+    EOF로 보고 나간다 — Job Object(윈도우 전용 unsafe)보다 싸다.
+
+    바로 안 죽는 이유: 런은 서버가 소유한다. 앱을 닫았다 와도 학습은 살아 있어야 한다
+    (CLAUDE.md 11번). 셸은 다시 뜰 때 이 sidecar를 찔러보고 살아 있으면 그대로 쓴다.
+    """
+
+    def watch() -> None:
+        if sys.stdin is None:
+            return  # stdin이 없으면 감시할 파이프도 없다
+        sys.stdin.read()  # 부모가 살아 있는 동안 블록. 닫히면 EOF로 돌아온다.
+        while (run := runs.current()) is not None and run.status == "running":
+            # ponytail: 5초 폴링. 학습이 끝나는 순간을 정확히 알 이유가 없다.
+            time.sleep(5)
+        # uvicorn 종료 훅을 기다리지 않는다. 남은 건 daemon 스레드뿐이다.
+        os._exit(0)
+
+    threading.Thread(target=watch, name="parent-watch", daemon=True).start()
+
+
 if __name__ == "__main__":
     import uvicorn
 
+    # 셸이 띄웠으면 셸과 수명을 (대체로) 같이 한다. 손으로 띄웠으면 안 건드린다.
+    if "--die-with-parent" in sys.argv:
+        die_with_parent()
     # 이게 없으면 `python server.py`가 전부 정의만 하고 조용히 끝난다.
     uvicorn.run(app, host=HOST, port=PORT)

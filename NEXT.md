@@ -1,12 +1,15 @@
 # 현재 상태
 
-빌드 순서 **1~9번 완료**, 다음은 **10번 (데이터 드래그 앤 드롭)**.
+빌드 순서 **1~9번 + 11번 완료**, 다음은 **10번 (데이터 드래그 앤 드롭)**.
+**10번과 11번의 순서를 바꿨다** — 브라우저는 드롭된 파일의 절대 경로를 안 준다.
+셸이 먼저 붙어야 10번이 성립한다.
 
 ```bash
 cd frontend && npm run build && npm run check && npm run lint
 cd backend  && uv run python compile.py          # 자체 점검 + shape 대조표
 cd backend  && uv run python runs.py             # 런 상태 기계 + 히스토리 배선 자체 점검
 cd backend  && uv run python history.py          # 버전 저장/목록/삭제 자체 점검
+cd frontend/src-tauri && cargo check              # 셸 (rustup 필요)
 cd backend  && uv run python -m ai.check         # 프롬프트 조립 + 출력 스키마 (키 불필요)
 cd backend  && uv run python train.py ../examples/mnist_cnn.graph.json --check
 ```
@@ -27,15 +30,21 @@ MORU_AI_MODEL=qwen3:8b
 ANTHROPIC_API_KEY=sk-ant-...
 ```
 
-앱을 띄우려면 sidecar와 프론트를 각각 올린다 (Tauri 셸은 아직 없다 — 11번):
+앱은 **셸로 띄우면 하나로 끝난다**. sidecar는 셸이 알아서 띄운다 (11번):
+
+```bash
+cd frontend && npm run tauri dev
+```
+
+브라우저로 띄우는 길도 그대로 살아 있다. 둘을 각각 올린다:
 
 ```bash
 cd backend  && uv run python server.py   # 127.0.0.1:8765
 cd frontend && npm run dev               # 127.0.0.1:5173
 ```
 
-`server.py`에 `__main__` 블록이 있어서 `python server.py`로 뜬다. 고치면서 띄워둘 땐
-`uv run uvicorn server:app --reload --port 8765`. 실행·설정은 README에도 적어뒀다.
+고치면서 띄워둘 땐 `uv run uvicorn server:app --reload --port 8765`. 이렇게 띄워두면
+셸은 그걸 **그대로 쓴다** (포트를 찔러보고 떠 있으면 안 띄운다). 실행·설정은 README에도 적어뒀다.
 
 ---
 
@@ -52,6 +61,7 @@ cd frontend && npm run dev               # 127.0.0.1:5173
 | 7 | WS + 학습 metric 스트리밍 + 차트 | `backend/server.py`, `runs.py`, `frontend/src/run/` |
 | 8 | 채팅 패널 → AI 편집 | `backend/ai/`, `frontend/src/ai/` |
 | 9 | 버전 히스토리 (그래프+가중치 쌍) | `backend/history.py`, `frontend/src/run/HistoryPanel.tsx` |
+| 11 | Tauri 셸 (sidecar 관리, 파일 다이얼로그) | `frontend/src-tauri/src/lib.rs`, `frontend/src/platform.ts` |
 
 노드 6종: input, conv2d, relu, maxpool2d, flatten, linear.
 `examples/mnist_mlp.graph.json`, `mnist_cnn.graph.json` 둘 다 UI에서 열리고 학습도 된다.
@@ -158,6 +168,33 @@ checkpoints/<run_id>/
 | `backend/train.py` | `ckpt=` 받으면 에폭 끝에 `torch.save`. 그래프는 안 쓴다 |
 | `frontend/src/run/HistoryPanel.tsx` | 목록 + 열기 + 삭제. **zustand 스토어 없음** (useState) |
 
+### 11번은 이렇게 생겼다
+
+**셸은 sidecar 프로세스와 파일 다이얼로그만 안다.** 그래프도 학습도 모른다.
+셸이 그래프를 알기 시작하면 브라우저로 띄우는 길이 조용히 죽는다.
+
+- **`npm run tauri dev` 하나면 된다.** 셸이 `uv run python server.py --die-with-parent`를
+  자식으로 띄운다. PyInstaller로 안 묶는다 — torch+CUDA는 3GB다.
+- **이미 떠 있으면 안 띄운다.** 127.0.0.1:8765를 TcpStream으로 찔러보고 열려 있으면 그대로
+  쓴다(stdlib, 의존성 0). `uvicorn --reload`를 손으로 띄워두고 고치는 워크플로가 안 깨진다.
+- **앱이 죽으면 sidecar도 죽는다. 단, 학습 중이면 끝나고 죽는다.** 셸이 쥔 stdin 파이프가
+  닫히는 걸 sidecar가 EOF로 본다(`server.py:die_with_parent`). Windows에서 자식은 부모를
+  안 따라 죽고 `uv run`이 중간에 끼어 있어서 uv를 죽여도 python이 고아로 남는다 —
+  Job Object(윈도우 전용 unsafe)보다 이쪽이 싸다. 학습 중에 안 죽이는 건 런이 서버 소유라서다
+  (CLAUDE.md 11번). 앱을 다시 띄우면 찔러보기가 그 sidecar를 찾아 그대로 쓴다.
+- **fs 플러그인을 안 쓴다.** 사용자가 고른 경로를 scope에 넣는 설정이 `std::fs` 두 줄보다
+  비싸다. 다이얼로그도 Rust에서 띄우므로 capabilities(JS 권한)도 건드릴 게 없다.
+- **브라우저 경로를 지우지 않았다.** `platform.ts`의 `isTauri()` 하나로 갈린다.
+  구현이 둘이라 만든 분기다 — 셸에서만 되는 앱이 되면 지금까지의 검증 방법이 전부 죽는다.
+- 드롭된 **그래프 JSON은 창에 떨어뜨리면 열린다**. 10번은 같은 입구(`onFileDrop`)에서
+  경로를 sidecar로 넘기면 된다.
+
+| 어디 | 뭘 아는가 |
+|---|---|
+| `frontend/src-tauri/src/lib.rs` | sidecar 띄우기/찔러보기 + 다이얼로그 3개(`open_graph`, `save_graph`, `read_graph`) |
+| `backend/server.py:die_with_parent` | stdin EOF를 보고 나간다. 학습 중이면 끝나고 나간다 |
+| `frontend/src/platform.ts` | 셸/브라우저 분기. 호출하는 쪽은 분기를 모른다 |
+
 ---
 
 ## 깨면 안 되는 것
@@ -195,6 +232,11 @@ checkpoints/<run_id>/
   없는 엣지 끊기는 조용히 지나간다. AI가 의도를 중복 서술해도 트랜잭션이 안 깨지게 하려는 것이다.
   **거부를 되살리지 말 것** — 대신 사이클·다중입력·없는 노드·없는 파라미터는 그대로 던진다.
   `commands.check.ts`와 `shapes.check.ts`가 이 구분을 둘 다 검사한다.
+- **셸은 그래프를 모른다.** 셸에 그래프 지식이 들어가는 순간 브라우저로 띄우는 길이 죽고,
+  그러면 지금까지의 검증 방법(브라우저 자동화 포함)이 전부 같이 죽는다.
+- **`platform.ts`를 우회해서 `invoke`를 직접 부르지 않는다.** 브라우저에서 터진다.
+- **sidecar를 띄우기 전에 포트를 찔러본다.** 이게 없으면 `uvicorn --reload`를 띄워둔 채
+  앱을 켤 때마다 포트 충돌이 난다.
 - **버전은 런 단위다. 그래프와 가중치는 같은 폴더에 쌍으로 들어간다.** 한쪽만 다른 데로
   옮기면 롤백해도 가중치가 안 맞는 사태가 돌아온다 (CLAUDE.md 알려진 함정).
 - **`run.json`을 metric마다 쓰지 않는다.** status가 바뀔 때만이다. 편해 보인다고 `Run.apply`
@@ -266,7 +308,17 @@ handleBounds가 없어 연결 히트테스트도 실패한다. React Flow 버그
   `loadGraph`는 `autoLayout`, command 경로는 `placeNew`가 받는다. **둘 다 좌표가 이미 있으면
   안 건드린다.** `placeNew`는 새 노드를 상류의 가장 가까운 '놓인' 노드 아래에 놓고 그 아래
   체인을 밀어낸다 — 중간 삽입이 앞뒤 사이에 끼는 모양이 된다.
-- 저장은 브라우저 다운로드다. Tauri 셸이 붙으면 파일 다이얼로그로 교체.
+- **OS 키체인이 없다.** API 키는 `backend/.env`에만 있다(gitignore됨). 셸이 자식 env에
+  `ANTHROPIC_API_KEY`를 꽂아주면 되는데, 키를 입력받는 설정 UI가 같이 필요해서 미뤘다.
+- **인스톨러가 없다.** `tauri build`를 안 돌려봤다. 남한테 건넬 일이 생기면 그때
+  `backend/*.py`를 리소스로 넣고 첫 실행에 `uv sync`를 돌리는 부트스트랩이 같이 필요하다.
+  지금 `backend_dir()`은 `CARGO_MANIFEST_DIR` 기준이라 **빌드한 소스 트리에서만 돈다.**
+- **네이티브 다이얼로그와 드롭은 손으로만 확인된다.** 네이티브 창이라 자동화가 못 누른다.
+  셸 자체(띄우기·재사용·따라 죽기)는 프로세스 트리로 검증했다.
+- 포트 8765는 세 군데(`server.py`, `runStore.ts`, `lib.rs`)에 박혀 있다. 충돌은 셸의
+  찔러보기가 가리지만, 바꾸려면 세 군데를 같이 고쳐야 한다.
+- Tauri가 네이티브 드롭을 켜면 **웹뷰의 HTML5 DnD가 Windows에서 죽는다.** 지금 코드는
+  HTML5 DnD를 안 쓴다(확인함). 필요해지면 `dragDropEnabled: false`와 맞바꿔야 한다.
 - 다입력 노드(Add/Concat)가 없다. 노드당 입력 1개를 스키마·컴파일러·command가 모두 가정한다.
   GoogLeNet/ResNet을 하려면 여기부터 손대야 한다 (빌드 순서와 별건).
 - **가중치를 아직 아무도 읽지 않는다.** 쌍으로 저장만 한다 — 이어 학습/파인튜닝/추론
@@ -287,21 +339,19 @@ handleBounds가 없어 연결 히트테스트도 실패한다. React Flow 버그
 
 ## 다음: 10번 — 데이터 드래그 앤 드롭
 
-UI는 **파일 경로만** 받는다. 타입 추론은 sidecar가 한다 (폴더+이미지 → ImageFolder,
-csv → tabular). UI가 데이터를 직접 읽으면 대용량에서 죽는다 (CLAUDE.md 알려진 함정).
+11번이 경로를 주기 시작했으므로 이제 성립한다. `platform.ts`의 `onFileDrop`이 절대 경로를
+주고, UI는 **그 경로만** sidecar로 넘긴다. 타입 추론(폴더+이미지 → ImageFolder, csv → tabular)은
+sidecar가 한다 — UI가 데이터를 직접 읽으면 대용량에서 죽는다 (CLAUDE.md 알려진 함정).
 
 - 지금 데이터셋은 `train.cfg.dataset` 문자열 하나고 MNIST만 있다. Dataset 노드가 없다.
-- 브라우저는 드롭된 파일의 **절대 경로를 안 준다**. Tauri 셸(11번)이 붙기 전까지는
-  경로를 손으로 넣거나 파일 내용을 올리는 수밖에 없다 — 10번과 11번의 순서를 여기서
-  한 번 다시 볼 것.
+- 지금 드롭은 `.json`만 보고 그래프로 연다 (`panels.tsx`의 `onFileDrop`). 데이터 경로는
+  거기서 갈라지면 된다.
 
 ---
 
 ## 그 뒤
 
-10. 데이터 드래그 앤 드롭 (UI는 경로만, 타입 추론은 sidecar)
-11. **Tauri 셸** — sidecar 프로세스 관리, 파일 다이얼로그(저장이 브라우저 다운로드를 벗어난다),
-    OS 키체인(API 키). 지금은 uvicorn과 vite를 손으로 두 개 띄운다.
+10. 데이터 드래그 앤 드롭 (UI는 경로만, 타입 추론은 sidecar). 11번이 경로를 주므로 이제 된다.
 12. UE5 / Unity 브릿지. 같은 WS 서버(`server.py`)에 붙는다 — 포트 하나로 끝낸다.
 
 `CLAUDE.md`는 gitignore돼 있다(`.gitignore:2`). 이 문서는 커밋된다.

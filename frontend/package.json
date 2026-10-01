@@ -9,9 +9,11 @@
     "lint": "oxlint",
     "check": "node --experimental-strip-types src/graph/commands.check.ts && node --experimental-strip-types src/graph/shapes.check.ts && node --experimental-strip-types src/run/runStore.check.ts",
     "preview": "vite preview",
-    "gen:types": "uv run --project ../backend python ../backend/gen_schema.py && json2ts -i .graph.schema.json -o src/types.gen.ts --no-additionalProperties"
+    "gen:types": "uv run --project ../backend python ../backend/gen_schema.py && json2ts -i .graph.schema.json -o src/types.gen.ts --no-additionalProperties",
+    "tauri": "tauri"
   },
   "dependencies": {
+    "@tauri-apps/api": "^2.12.1",
     "@xyflow/react": "^12.11.6",
     "immer": "^11.1.18",
     "react": "^19.2.8",
@@ -22,6 +24,7 @@
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.3",
+    "@tauri-apps/cli": "^2.12.1",
     "@types/node": "^24.13.3",
     "@types/react": "^19.2.18",
     "@types/react-dom": "^19.2.4",

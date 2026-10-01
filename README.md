@@ -15,20 +15,35 @@ shape)이 안 맞으면 연결이 거부되며, 학습을 돌리면 loss가 흐�
 
 ## 실행
 
-두 프로세스를 따로 띄운다. 터미널 두 개가 필요하다 (Tauri 셸이 붙으면 하나로 합쳐진다).
+```bash
+cd frontend && npm install && npm run tauri dev
+```
+
+셸이 sidecar(python)를 알아서 띄우고, 앱을 닫으면 같이 내린다 — **학습이 돌고 있으면
+끝날 때까지 기다렸다 내린다.** 툴바의 `열기`로 `examples/mnist_mlp.graph.json`을
+불러오면 바로 학습이 돈다.
+
+셸을 빌드하려면 Rust가 필요하다 (`winget install Rustlang.Rustup -e`). Windows에서는
+MSVC 빌드 도구와 WebView2 런타임도 필요한데, 둘 다 보통 이미 있다.
+
+### 브라우저로 띄우기
+
+셸 없이도 돈다. 터미널 두 개에 각각:
 
 ```bash
 # 1. sidecar — 컴파일, 학습, AI. 127.0.0.1:8765
 cd backend && uv run python server.py
 
 # 2. 프론트엔드 — 캔버스. 127.0.0.1:5173
-cd frontend && npm install && npm run dev
+cd frontend && npm run dev
 ```
 
-브라우저에서 <http://127.0.0.1:5173> 을 연다. 툴바의 `열기`로 `examples/mnist_mlp.graph.json`을
-불러오면 바로 학습이 돈다.
+<http://127.0.0.1:5173> 을 연다. 파일 다이얼로그 대신 브라우저의 파일 선택과 다운로드를 쓴다
+(브라우저는 파일의 절대 경로를 안 준다). 이렇게 sidecar를 띄워두면 셸은 그걸 **그대로 쓴다** —
+포트를 찔러보고 이미 떠 있으면 새로 안 띄운다.
 
-sidecar 포트(8765)는 `frontend/src/run/runStore.ts`에도 박혀 있다. 바꾸려면 양쪽을 같이 고친다.
+sidecar 포트(8765)는 `frontend/src/run/runStore.ts`와 `frontend/src-tauri/src/lib.rs`에도
+박혀 있다. 바꾸려면 세 군데를 같이 고친다.
 
 코드를 고치면서 띄워두려면 sidecar를 이렇게 쓴다:
 
@@ -87,6 +102,7 @@ cd frontend && npm run build && npm run check && npm run lint
 cd backend  && uv run python compile.py      # shape 대조표
 cd backend  && uv run python runs.py         # 런 상태 기계
 cd backend  && uv run python history.py      # 버전 저장/목록/삭제
+cd frontend/src-tauri && cargo check          # 셸
 cd backend  && uv run python -m ai.check     # 프롬프트·스키마 (API 키 불필요)
 ```
 

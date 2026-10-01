@@ -1,9 +1,10 @@
 import { useReactFlow, useStore } from "@xyflow/react";
 import { shallow } from "zustand/shallow";
-import type { ChangeEvent } from "react";
+import { useCallback, useEffect, type ChangeEvent } from "react";
 import { NODE_SPECS, formatParam as format, parseParam, type NodeKind, type ParamSpec } from "./nodes/specs";
 import { addNodeAt, graphTemporal, loadGraph, setError, toGraph, useGraphStore } from "./graph/graphStore";
 import HistoryPanel from "./run/HistoryPanel";
+import { isTauri, onFileDrop, openGraph, readGraph, saveGraph } from "./platform";
 
 /**
  * 패널은 전부 NODE_SPECS에서 나온다. 노드를 추가하려면 spec에 한 줄 넣으면 되고
@@ -53,36 +54,71 @@ export function Toolbar() {
   const error = useGraphStore((s) => s.error);
   const { fitView } = useReactFlow();
 
-  const onOpen = async (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = ""; // 같은 파일을 다시 열 수 있게
-    if (!file) return;
+  /** 그래프 JSON 텍스트 하나를 캔버스에 올린다. 다이얼로그·input·드롭이 전부 여기로 모인다. */
+  // 드롭 구독이 매 렌더 다시 붙지 않게 고정한다. fitView는 RF가 안정적으로 준다.
+  const apply = useCallback(
+    async (text: string | null) => {
+      if (text === null) return; // 취소
+      try {
+        loadGraph(JSON.parse(text));
+        setError(null);
+        await fitView(); // 노드가 실측될 때까지 RF가 알아서 기다린다
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+      }
+    },
+    [fitView],
+  );
+
+  /** 셸이면 네이티브 다이얼로그, 브라우저면 `<input type=file>`. 분기는 platform.ts가 안다. */
+  const open = async (pick: () => Promise<File | null>) => {
     try {
-      loadGraph(JSON.parse(await file.text()));
-      setError(null);
-      await fitView(); // 노드가 실측될 때까지 RF가 알아서 기다린다
+      const opened = await openGraph(pick);
+      await apply(opened && opened.text);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
   };
 
-  // ponytail: 브라우저 다운로드. Tauri 셸이 붙으면 파일 다이얼로그로 갈아낀다.
-  const onSave = () => {
-    const json = JSON.stringify(toGraph(), null, 2);
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([json], { type: "application/json" }));
-    a.download = "graph.json";
-    a.click();
-    URL.revokeObjectURL(a.href);
+  const onPickFromInput = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0] ?? null;
+    e.target.value = ""; // 같은 파일을 다시 열 수 있게
+    void open(async () => file);
+  };
+
+  // 창에 떨어진 그래프 JSON을 연다. **셸에서만 울린다** — 브라우저에는 줄 경로가 없다.
+  // 10번(데이터 드래그 앤 드롭)도 같은 입구를 쓴다. 거기선 경로를 sidecar로 넘긴다.
+  useEffect(
+    () =>
+      onFileDrop((paths) => {
+        const graph = paths.find((p) => p.toLowerCase().endsWith(".json"));
+        if (!graph) return setError("그래프 JSON만 연다.");
+        readGraph(graph).then(apply, (err) => setError(String(err)));
+      }),
+    [apply],
+  );
+
+  const onSave = async () => {
+    try {
+      await saveGraph(JSON.stringify(toGraph(), null, 2));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
   };
 
   return (
     <div className="flex shrink-0 items-center gap-2 border-b border-zinc-800 p-2 text-xs">
-      <label className={`${BTN} cursor-pointer`}>
-        열기
-        <input type="file" accept=".json" className="hidden" onChange={onOpen} />
-      </label>
-      <button className={BTN} onClick={onSave}>
+      {isTauri() ? (
+        <button className={BTN} onClick={() => void open(async () => null)}>
+          열기
+        </button>
+      ) : (
+        <label className={`${BTN} cursor-pointer`}>
+          열기
+          <input type="file" accept=".json" className="hidden" onChange={onPickFromInput} />
+        </label>
+      )}
+      <button className={BTN} onClick={() => void onSave()}>
         저장
       </button>
       <button className={BTN} onClick={() => graphTemporal().undo()}>

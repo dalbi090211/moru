@@ -97,7 +97,9 @@ export default function HistoryPanel() {
   const [versions, setVersions] = useState<Version[]>([]);
   const { fitView } = useReactFlow();
   // 런이 시작/끝날 때만 목록이 바뀐다. metric으로는 안 바뀐다 (status만 디스크에 쓴다).
-  const runKey = useRunStore((s) => `${s.run?.id}:${s.run?.status}`);
+  // `connected`가 같이 들어가는 이유: Tauri 셸은 sidecar보다 먼저 뜬다. 첫 fetch는
+  // 거부당하고, WS가 붙는 순간이 "이제 서버가 있다"는 유일한 신호다.
+  const runKey = useRunStore((s) => `${s.connected}:${s.run?.id}:${s.run?.status}`);
 
   useEffect(() => {
     // 늦게 온 응답이 새 목록을 덮지 않게 한다. 런이 끝나는 순간 두 번 겹쳐 뜰 수 있다.
