@@ -1,11 +1,12 @@
 # 현재 상태
 
-빌드 순서 **1~8번 완료**, 다음은 **9번 (버전 히스토리)**.
+빌드 순서 **1~9번 완료**, 다음은 **10번 (데이터 드래그 앤 드롭)**.
 
 ```bash
 cd frontend && npm run build && npm run check && npm run lint
 cd backend  && uv run python compile.py          # 자체 점검 + shape 대조표
-cd backend  && uv run python runs.py             # 런 상태 기계 자체 점검
+cd backend  && uv run python runs.py             # 런 상태 기계 + 히스토리 배선 자체 점검
+cd backend  && uv run python history.py          # 버전 저장/목록/삭제 자체 점검
 cd backend  && uv run python -m ai.check         # 프롬프트 조립 + 출력 스키마 (키 불필요)
 cd backend  && uv run python train.py ../examples/mnist_cnn.graph.json --check
 ```
@@ -50,6 +51,7 @@ cd frontend && npm run dev               # 127.0.0.1:5173
 | 6 | 패널 레이아웃 | `App.tsx` — **flex 3단. dockview 아님** |
 | 7 | WS + 학습 metric 스트리밍 + 차트 | `backend/server.py`, `runs.py`, `frontend/src/run/` |
 | 8 | 채팅 패널 → AI 편집 | `backend/ai/`, `frontend/src/ai/` |
+| 9 | 버전 히스토리 (그래프+가중치 쌍) | `backend/history.py`, `frontend/src/run/HistoryPanel.tsx` |
 
 노드 6종: input, conv2d, relu, maxpool2d, flatten, linear.
 `examples/mnist_mlp.graph.json`, `mnist_cnn.graph.json` 둘 다 UI에서 열리고 학습도 된다.
@@ -121,6 +123,41 @@ dockview/react-mosaic 없이 그냥 flex 4단(라이브러리 · 캔버스+차�
 | `frontend/src/ai/sessionStore.ts` | 대화 + 후보 적용. **zundo 없음** |
 | `frontend/src/ai/ChatPanel.tsx` | 채팅 UI. 후보를 보여주기만 하고 적용은 사람이 누른다 |
 
+### 9번은 이렇게 생겼다
+
+**런 하나 = 버전 하나.** 매 편집마다 버전을 만들지 않는다 — 그건 zundo가 이미 하고 있다(100칸).
+학습을 시작한 그래프만 디스크에 남는다.
+
+```
+checkpoints/<run_id>/
+  run.json   Run.snapshot() + created. 그래프가 이 안에 있다.
+  model.pt   state_dict
+```
+
+**쌍이 어긋날 자리가 구조적으로 없다** — 같은 run_id 디렉터리에 같은 런이 둘을 쓴다.
+`checkpoints/`는 이미 gitignore에 있다. 이게 "끝난 런이 서버 재시작에 사라진다"도 같이 닫았다.
+
+- 인덱스 파일도 DB도 없다. 목록은 `checkpoints/*/run.json` glob이다.
+- `run.json`은 **런이 시작할 때 한 번, status가 바뀔 때마다 한 번** 쓴다. metric마다 쓰면
+  초당 수십 번 디스크다. status 이벤트에 `last`가 실려 나가므로 최종 loss/acc는 남는다.
+- 가중치는 **에폭 끝마다** 덮어쓴다. 중단/크래시는 마지막 에폭 가중치가 남고, 1에폭도 못
+  끝낸 런은 가중치가 없다(목록의 `●pt` 표시가 없다).
+- `GET /history`가 **그래프까지 실어 보낸다.** 복원에 두 번째 왕복이 필요 없다.
+- **복원은 command가 아니라 `loadGraph`다.** 그래프 전체 교체를 command로 표현하려 들지 말 것
+  (loadGraph가 이미 command 경로로 통째 교체를 하고 undo 한 칸으로 들어간다).
+- 서버가 런 도중 죽으면 `run.json`에 `status: "running"`이 얼어붙는다. 목록은 그게 현재 런이
+  아니면 `interrupted`로 보고한다 — 디스크를 고치지는 않는다.
+- 돌고 있는 런은 삭제 거부(409). 삭제는 그래프와 가중치를 **함께** 지운다.
+- `run_id`는 URL path에서 그대로 들어온다. `history._dir`이 `isalnum()`으로 막는다 —
+  `../..`가 `rmtree`까지 가면 안 된다.
+
+| 어디 | 뭘 아는가 |
+|---|---|
+| `backend/history.py` | 디스크 배치. torch도 FastAPI도 Run 클래스도 모른다 (snapshot dict만 받는다) |
+| `backend/runs.py` | 언제 저장하는가. 3줄 — start, status 이벤트, 실행부에 ckpt 경로 |
+| `backend/train.py` | `ckpt=` 받으면 에폭 끝에 `torch.save`. 그래프는 안 쓴다 |
+| `frontend/src/run/HistoryPanel.tsx` | 목록 + 열기 + 삭제. **zustand 스토어 없음** (useState) |
+
 ---
 
 ## 깨면 안 되는 것
@@ -158,6 +195,11 @@ dockview/react-mosaic 없이 그냥 flex 4단(라이브러리 · 캔버스+차�
   없는 엣지 끊기는 조용히 지나간다. AI가 의도를 중복 서술해도 트랜잭션이 안 깨지게 하려는 것이다.
   **거부를 되살리지 말 것** — 대신 사이클·다중입력·없는 노드·없는 파라미터는 그대로 던진다.
   `commands.check.ts`와 `shapes.check.ts`가 이 구분을 둘 다 검사한다.
+- **버전은 런 단위다. 그래프와 가중치는 같은 폴더에 쌍으로 들어간다.** 한쪽만 다른 데로
+  옮기면 롤백해도 가중치가 안 맞는 사태가 돌아온다 (CLAUDE.md 알려진 함정).
+- **`run.json`을 metric마다 쓰지 않는다.** status가 바뀔 때만이다. 편해 보인다고 `Run.apply`
+  전체에 걸면 초당 수십 번 디스크를 때린다.
+- **버전 복원은 `loadGraph`다.** 스냅샷 교체를 command로 표현하려 들지 말 것.
 - **`train()`은 한 벌뿐이다.** 서버가 자기 루프를 따로 가지면 CLI에서 되는 게 UI에서 안 된다.
 - **학습 중 그래프 편집을 막지 않는다.** 학습 도는 중에도 AI한테 "이거 고쳐줘"를 할 수 있어야
   한다(8번). 돌고 있는 런은 시작 시점 그래프로 끝까지 가고, 편집은 다음 런부터 반영된다.
@@ -227,7 +269,15 @@ handleBounds가 없어 연결 히트테스트도 실패한다. React Flow 버그
 - 저장은 브라우저 다운로드다. Tauri 셸이 붙으면 파일 다이얼로그로 교체.
 - 다입력 노드(Add/Concat)가 없다. 노드당 입력 1개를 스키마·컴파일러·command가 모두 가정한다.
   GoogLeNet/ResNet을 하려면 여기부터 손대야 한다 (빌드 순서와 별건).
-- **체크포인트가 없다.** 학습이 끝나도 가중치가 안 남는다. 9번에서 그래프 버전과 쌍으로.
+- **가중치를 아직 아무도 읽지 않는다.** 쌍으로 저장만 한다 — 이어 학습/파인튜닝/추론
+  엔드포인트가 없다. 붙일 자리는 `POST /runs`에 `resume_from: <run_id>`이고, 그때
+  shape 호환 검사도 같이 필요하다(지금은 안 한다).
+- **버전 목록이 그래프를 다 실어 온다.** 런이 수백 개가 되면 페이지네이션이나
+  그래프 제외가 필요하다. 지금은 레코드가 수 KB다.
+- **`torch.save`가 학습 스레드에서 동기로 돈다.** MNIST급은 수 ms라 안 보이지만 모델이
+  커지면 에폭 경계가 눈에 띈다 — 그때 별 스레드로 뺀다.
+- **버전에 이름을 못 붙인다.** 시간과 최종 loss/acc로만 구분한다. 라벨이 필요해지면
+  `run.json`에 `label` 한 칸 추가 + PATCH 하나.
 - **노드 위 gradient norm / loss 오버레이 없음.** `BaseNode`가 이미 `data.shape`/`data.error`를
   받아 그리므로 같은 자리에 얹으면 된다. metric은 `run/runStore.ts`의 `series`에 이미 흐른다.
 - 차트는 loss와 epoch 끝 accuracy 두 줄뿐이다. 축 두 개(왼쪽 loss, 오른쪽 acc) 고정.
@@ -235,22 +285,20 @@ handleBounds가 없어 연결 히트테스트도 실패한다. React Flow 버그
 
 ---
 
-## 다음: 9번 — 버전 히스토리 (그래프 스냅샷 + 체크포인트 페어링)
+## 다음: 10번 — 데이터 드래그 앤 드롭
 
-런은 이미 `Run.graph`로 자기가 돌고 있는 그래프를 들고 있다. 여기에 가중치를 쌍으로
-붙이면 된다. **쌍이 아니면 롤백해도 가중치가 안 맞아 무의미하다** (CLAUDE.md 알려진 함정).
+UI는 **파일 경로만** 받는다. 타입 추론은 sidecar가 한다 (폴더+이미지 → ImageFolder,
+csv → tabular). UI가 데이터를 직접 읽으면 대용량에서 죽는다 (CLAUDE.md 알려진 함정).
 
-- 체크포인트는 커밋하지 않는다 (`.gitignore`의 `*.pt`, `checkpoints/`).
-- 지금 끝난 런은 메모리에만 남는다. 서버를 재시작하면 사라진다 — 여기부터 손대야 한다.
-- AI 편집이 붙었으니 "이 버전으로 되돌려줘"도 결국 command가 아니라 스냅샷 복원이다.
-  command로 표현하려 들지 말 것.
+- 지금 데이터셋은 `train.cfg.dataset` 문자열 하나고 MNIST만 있다. Dataset 노드가 없다.
+- 브라우저는 드롭된 파일의 **절대 경로를 안 준다**. Tauri 셸(11번)이 붙기 전까지는
+  경로를 손으로 넣거나 파일 내용을 올리는 수밖에 없다 — 10번과 11번의 순서를 여기서
+  한 번 다시 볼 것.
 
 ---
 
 ## 그 뒤
 
-9. 버전 히스토리 (그래프 스냅샷 + 체크포인트 페어링).
-   런이 이미 `Run.graph`로 자기 그래프를 들고 있으니, 여기에 가중치를 쌍으로 붙이면 된다.
 10. 데이터 드래그 앤 드롭 (UI는 경로만, 타입 추론은 sidecar)
 11. **Tauri 셸** — sidecar 프로세스 관리, 파일 다이얼로그(저장이 브라우저 다운로드를 벗어난다),
     OS 키체인(API 키). 지금은 uvicorn과 vite를 손으로 두 개 띄운다.

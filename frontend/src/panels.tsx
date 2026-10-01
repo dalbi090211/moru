@@ -3,6 +3,7 @@ import { shallow } from "zustand/shallow";
 import type { ChangeEvent } from "react";
 import { NODE_SPECS, formatParam as format, parseParam, type NodeKind, type ParamSpec } from "./nodes/specs";
 import { addNodeAt, graphTemporal, loadGraph, setError, toGraph, useGraphStore } from "./graph/graphStore";
+import HistoryPanel from "./run/HistoryPanel";
 
 /**
  * 패널은 전부 NODE_SPECS에서 나온다. 노드를 추가하려면 spec에 한 줄 넣으면 되고
@@ -36,10 +37,14 @@ export function NodeLibrary() {
   const addToCenter = (kind: NodeKind) =>
     addNodeAt(kind, screenToFlowPosition({ x: window.innerWidth / 2, y: window.innerHeight / 2 }));
 
+  // ponytail: 히스토리를 다섯 번째 열로 뽑지 않는다. 가로 4단이 이미 좁다 — 여기 아래에 쌓는다.
   return (
-    <aside className="w-44 shrink-0 overflow-y-auto border-r border-zinc-800 p-2">
+    <aside className="flex w-52 shrink-0 flex-col border-r border-zinc-800 p-2">
       <div className="mb-1 px-2 text-[10px] tracking-wider text-zinc-500 uppercase">노드</div>
-      <NodeList onPick={addToCenter} />
+      <div className="shrink-0 overflow-y-auto">
+        <NodeList onPick={addToCenter} />
+      </div>
+      <HistoryPanel />
     </aside>
   );
 }

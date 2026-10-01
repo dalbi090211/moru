@@ -19,6 +19,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 import ai
+import history
 import runs
 from compile import GraphError, build_training, compile_graph
 from schema import Graph
@@ -89,6 +90,31 @@ def stop_run(run_id: str) -> dict:
 @app.get("/runs/current")
 def current_run() -> dict | None:
     return runs.snapshot()
+
+
+# ── 버전 히스토리 ──────────────────────────────────────────────────────
+# 런 하나 = 버전 하나. 그래프와 가중치는 history.py가 같은 폴더에 쌍으로 들고 있다.
+
+
+@app.get("/history")
+def history_list() -> list[dict]:
+    """최신 버전부터. 그래프까지 실려 나간다 — 복원에 두 번째 왕복이 필요 없다."""
+    cur = runs.current()
+    return history.records(cur.id if cur else None)
+
+
+@app.delete("/history/{run_id}")
+def history_delete(run_id: str) -> dict:
+    cur = runs.current()
+    if cur is not None and cur.id == run_id and cur.status == "running":
+        raise HTTPException(409, "돌고 있는 런은 지울 수 없다. 먼저 중단할 것.")
+    try:
+        found = history.delete(run_id)
+    except ValueError as e:  # '../..' 같은 id. history가 거부한다
+        raise HTTPException(400, str(e)) from e
+    if not found:
+        raise HTTPException(404, f"버전 '{run_id}'을 모른다.")
+    return {"deleted": run_id}
 
 
 # ── AI ────────────────────────────────────────────────────────────────

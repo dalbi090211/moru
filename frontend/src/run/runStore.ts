@@ -9,7 +9,7 @@ import type { Graph } from "../types.gen.ts";
  * 학습은 계속 돈다. 다시 붙으면 스냅샷을 한 번 받고, 놓친 구간은 서버가 다시 안 보낸다.
  */
 
-const HTTP = "http://127.0.0.1:8765";
+export const HTTP = "http://127.0.0.1:8765";
 const WS = "ws://127.0.0.1:8765/ws";
 
 export type RunStatus = "running" | "done" | "stopped" | "error";

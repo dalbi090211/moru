@@ -11,8 +11,10 @@ from __future__ import annotations
 
 import threading
 from dataclasses import dataclass, field
+from pathlib import Path
 from uuid import uuid4
 
+import history
 from schema import Graph
 from train import Emit, Event, train
 
@@ -78,10 +80,15 @@ def start(g: Graph, emit: Emit, graph_json: dict | None = None) -> Run:
 
     run = Run(id=uuid4().hex[:8], graph=graph_json)
     _current = run
+    #  버전이 먼저 생긴다. 가중치는 실행부가 같은 폴더에 쌓는다 — 쌍이 어긋날 자리가 없다.
+    history.save(run.snapshot())
 
     def on_event(ev: Event) -> None:
         ev = {**ev, "run_id": run.id}
         run.apply(ev)
+        #  status가 바뀔 때만 디스크에 다시 쓴다. metric마다 쓰면 초당 수십 번이다.
+        if ev["type"] == "status":
+            history.save(run.snapshot())
         emit(ev)
 
     _EXECUTOR(run, g, on_event)
@@ -105,7 +112,9 @@ def stop(run_id: str) -> Run | None:
 def _local_thread(run: Run, g: Graph, on_event: Emit) -> None:
     def body() -> None:
         try:
-            train(g, on_event, should_stop=lambda: run.stop_requested)
+            #  가중치를 어디에 쌓는지는 실행부가 안다. 원격 워커면 자기 디스크에 쓰고 올린다.
+            train(g, on_event, should_stop=lambda: run.stop_requested,
+                  ckpt=history.ckpt_path(run.id))
         except Exception as e:  # 그래프 오류든 CUDA OOM이든 런의 결과로 남긴다
             on_event({"type": "status", "status": "error", "error": f"{type(e).__name__}: {e}"})
         else:
@@ -121,6 +130,10 @@ if __name__ == "__main__":
     # 실행부를 가짜로 갈아끼워서 상태 기계만 돌려본다.
     # 이게 되면 경계가 진짜라는 뜻이다 — 런은 스레드도 torch도 모른다.
     import copy
+    import shutil
+    import tempfile
+
+    history.ROOT = Path(tempfile.mkdtemp())  # 실제 checkpoints/를 더럽히지 않는다
 
     events: list[Event] = []
     fake_graph = None  # 가짜 실행부는 그래프를 안 본다
@@ -160,4 +173,26 @@ if __name__ == "__main__":
 
     r2.apply({"type": "status", "status": "error", "error": "boom"})
     assert snapshot()["error"] == "boom"
+
+    # 런이 디스크에도 남는다 — 서버를 재시작해도 버전 목록이 살아 있다 (9번)
+    byid = {h["id"]: h for h in history.records(current_id=r2.id)}
+    assert set(byid) == {r.id, r2.id}, f"두 런이 다 남아야 한다: {list(byid)}"
+    # 결과가 디스크에 반영되는 건 status 이벤트가 on_event를 탈 때다. 위에서는 apply를
+    # 직접 불러 그 경로를 건너뛰었으므로, 현재 런이 아닌 r은 유령으로 보고된다.
+    assert byid[r.id]["status"] == "interrupted"
+
+    # on_event를 타면 결과와 그래프가 쌍으로 남는다
+    def finishing(run: Run, g, on_event: Emit) -> None:
+        on_event({"type": "start", "device": "cpu", "epochs": 1, "steps_per_epoch": 1})
+        on_event({"type": "metric", "step": 1, "epoch": 1, "loss": 0.5})
+        on_event({"type": "status", "status": "done"})
+
+    _EXECUTOR = finishing
+    r3 = start(fake_graph, events.append, {"nodes": [{"id": "x"}], "edges": []})
+    rec = history.records()[0]
+    assert rec["id"] == r3.id and rec["status"] == "done", f"끝난 런이 디스크에 남아야 한다: {rec}"
+    assert rec["last"]["loss"] == 0.5 and rec["graph"] == {"nodes": [{"id": "x"}], "edges": []},         "그래프와 결과가 한 레코드에 쌍으로 있어야 한다"
+    assert history.ckpt_path(r3.id).parent == history.ROOT / r3.id, "가중치도 같은 폴더다"
+    shutil.rmtree(history.ROOT)
+
     print("runs.py self-check OK")

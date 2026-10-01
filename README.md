@@ -53,6 +53,21 @@ ANTHROPIC_API_KEY=sk-ant-...
 `MORU_AI_BASE_URL`이 있으면 OpenAI 호환 엔드포인트로, 없으면 Anthropic으로 간다.
 로컬 모델은 한 턴에 수십 초~수 분 걸린다 (`MORU_AI_TIMEOUT`, 기본 180초).
 
+## 버전 히스토리
+
+학습을 시작할 때마다 버전이 하나 쌓인다. 왼쪽 패널의 히스토리에서 누르면 그때 그래프가
+캔버스로 돌아온다.
+
+```
+checkpoints/<run_id>/
+  run.json   그래프 + 학습 결과
+  model.pt   가중치
+```
+
+**그래프와 가중치가 같은 폴더에 쌍으로 들어간다.** 한쪽만 롤백하면 가중치가 안 맞아
+무의미해지기 때문이다. 가중치는 에폭 끝마다 저장된다. `checkpoints/`는 커밋하지 않는다
+(그래프 JSON은 커밋한다 — 그게 이 프로젝트의 실제 소스코드다).
+
 ## CLI만으로 학습
 
 UI 없이 그래프 JSON 하나로 돌릴 수 있다.
@@ -71,6 +86,7 @@ uv run python train.py ../examples/mnist_cnn.graph.json           # 실제 학�
 cd frontend && npm run build && npm run check && npm run lint
 cd backend  && uv run python compile.py      # shape 대조표
 cd backend  && uv run python runs.py         # 런 상태 기계
+cd backend  && uv run python history.py      # 버전 저장/목록/삭제
 cd backend  && uv run python -m ai.check     # 프롬프트·스키마 (API 키 불필요)
 ```
 

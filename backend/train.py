@@ -58,12 +58,16 @@ def train(
     g: Graph,
     on_event: Emit = lambda _ev: None,
     should_stop: Callable[[], bool] = lambda: False,
+    ckpt: Path | None = None,
 ) -> None:
     """그래프를 컴파일해서 학습시킨다. 컴파일 오류는 그대로 올려보낸다.
 
     `on_event`는 부른 쪽 스레드에서 동기로 불린다 — 받는 쪽이 오래 잡으면 학습이 느려진다.
     서버는 여기서 큐에 넣기만 하고 바로 돌려준다.
     `should_stop`은 스텝 경계에서만 본다. 중단은 배치 하나 늦게 먹힌다.
+
+    `ckpt`가 있으면 에폭 끝마다 state_dict를 덮어쓴다. 그래프는 부른 쪽이
+    같은 폴더에 이미 저장해뒀다 (`history.py`) — 가중치만 짝을 맞춰 넣는다.
     """
     model, shapes = compile_graph(g)
     loss_fn, optimizer, cfg = build_training(g, model, shapes)
@@ -100,6 +104,11 @@ def train(
             "epoch": epoch,
             "acc": accuracy(model, test_loader, device),
         })
+        if ckpt is not None:
+            # ponytail: 학습 스레드에서 동기로 쓴다. MNIST급은 수 ms라 신경 쓸 게 없고,
+            # 모델이 커져서 에폭 경계가 눈에 보이면 별 스레드로 뺀다.
+            # 에폭 경계에서만 저장한다 — 중단/크래시는 마지막 에폭 가중치가 남는다.
+            torch.save(model.state_dict(), ckpt)
 
 
 def _cli_printer() -> Emit:
