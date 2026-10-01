@@ -1,6 +1,7 @@
 """sidecar. HTTP/WS 글루만 있고 학습은 runs.py가 한다.
 
-    uv run uvicorn server:app --port 8765
+    uv run python server.py                         (아래 __main__)
+    uv run uvicorn server:app --reload --port 8765  (고치면서 띄워둘 때)
 
 엔진 브릿지(빌드 순서 12번)도 같은 포트에 붙는다. 127.0.0.1 하나로 끝낸다.
 
@@ -22,6 +23,10 @@ import runs
 from compile import GraphError, build_training, compile_graph
 from schema import Graph
 from train import Event
+
+# 프론트(`frontend/src/run/runStore.ts`)가 이 포트를 박아 쓴다. 엔진 브릿지(12번)도 같은 포트다.
+# 바꾸려면 양쪽을 같이 고쳐야 한다.
+HOST, PORT = "127.0.0.1", 8765
 
 _subs: set[asyncio.Queue[Event]] = set()
 _loop: asyncio.AbstractEventLoop | None = None
@@ -146,3 +151,10 @@ async def subscribe(sock: WebSocket) -> None:
     finally:
         _subs.discard(q)
         pump.cancel()
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    # 이게 없으면 `python server.py`가 전부 정의만 하고 조용히 끝난다.
+    uvicorn.run(app, host=HOST, port=PORT)

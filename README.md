@@ -1,2 +1,80 @@
 # moru
+
 A visual node editor for neural networks, with an AI that edits the graph
+
+신경망을 노드로 조립하고 학습시키는 비주얼 에디터. 캔버스에서 노드를 잇고, 핀 타입(텐서
+shape)이 안 맞으면 연결이 거부되며, 학습을 돌리면 loss가 흐른다. 그 위에서
+"여기 conv 2개 넣어줘" 같은 말로 그래프를 고친다.
+
+## 실행
+
+두 프로세스를 따로 띄운다. 터미널 두 개가 필요하다 (Tauri 셸이 붙으면 하나로 합쳐진다).
+
+```bash
+# 1. sidecar — 컴파일, 학습, AI. 127.0.0.1:8765
+cd backend && uv run python server.py
+
+# 2. 프론트엔드 — 캔버스. 127.0.0.1:5173
+cd frontend && npm install && npm run dev
+```
+
+브라우저에서 <http://127.0.0.1:5173> 을 연다. 툴바의 `열기`로 `examples/mnist_mlp.graph.json`을
+불러오면 바로 학습이 돈다.
+
+sidecar 포트(8765)는 `frontend/src/run/runStore.ts`에도 박혀 있다. 바꾸려면 양쪽을 같이 고친다.
+
+코드를 고치면서 띄워두려면 sidecar를 이렇게 쓴다:
+
+```bash
+cd backend && uv run uvicorn server:app --reload --port 8765
+```
+
+### AI 편집 (선택)
+
+`backend/.env.example`을 `backend/.env`로 복사하고 **둘 중 하나만** 채운다.
+아무것도 안 채우면 채팅 패널만 안 되고 나머지는 그대로 돈다.
+
+```bash
+# 로컬 모델 — Ollama / LM Studio / llama.cpp
+MORU_AI_BASE_URL=http://127.0.0.1:11434/v1
+MORU_AI_MODEL=qwen3:8b
+
+# 또는 API 모델
+ANTHROPIC_API_KEY=sk-ant-...
+```
+
+`MORU_AI_BASE_URL`이 있으면 OpenAI 호환 엔드포인트로, 없으면 Anthropic으로 간다.
+로컬 모델은 한 턴에 수십 초~수 분 걸린다 (`MORU_AI_TIMEOUT`, 기본 180초).
+
+## CLI만으로 학습
+
+UI 없이 그래프 JSON 하나로 돌릴 수 있다.
+
+```bash
+cd backend
+uv run python train.py ../examples/mnist_cnn.graph.json --check   # 컴파일과 shape만
+uv run python train.py ../examples/mnist_cnn.graph.json           # 실제 학습
+```
+
+## 검사
+
+프레임워크 없이 전부 `assert`다.
+
+```bash
+cd frontend && npm run build && npm run check && npm run lint
+cd backend  && uv run python compile.py      # shape 대조표
+cd backend  && uv run python runs.py         # 런 상태 기계
+cd backend  && uv run python -m ai.check     # 프롬프트·스키마 (API 키 불필요)
+```
+
+## 스키마를 바꿨다면
+
+`frontend/src/types.gen.ts`는 pydantic에서 나온 자동 생성물이다. **손으로 고치지 않는다.**
+
+```bash
+cd frontend && npm run gen:types
+```
+
+## 라이선스
+
+Apache-2.0.

@@ -29,9 +29,12 @@ ANTHROPIC_API_KEY=sk-ant-...
 앱을 띄우려면 sidecar와 프론트를 각각 올린다 (Tauri 셸은 아직 없다 — 11번):
 
 ```bash
-cd backend  && uv run uvicorn server:app --port 8765
-cd frontend && npm run dev
+cd backend  && uv run python server.py   # 127.0.0.1:8765
+cd frontend && npm run dev               # 127.0.0.1:5173
 ```
+
+`server.py`에 `__main__` 블록이 있어서 `python server.py`로 뜬다. 고치면서 띄워둘 땐
+`uv run uvicorn server:app --reload --port 8765`. 실행·설정은 README에도 적어뒀다.
 
 ---
 
