@@ -148,6 +148,10 @@ dockview/react-mosaic 없이 그냥 flex 4단(라이브러리 · 캔버스+차�
 - **AI 레이어는 한 방향 의존이다.** `ai/` -> 코어만 있고 반대는 없다. `backend/ai/`와
   `frontend/src/ai/`를 통째로 지워도 에디터와 학습이 돌아야 한다 (오픈코어 여지, CLAUDE.md 10번).
 - **AI 편집도 `run(...cmds)`를 탄다.** 스토어를 직접 만지는 지름길을 만들지 말 것.
+- **command는 이미 원하는 상태면 no-op으로 통과한다** (CLAUDE.md 1번). 같은 엣지 재연결,
+  없는 엣지 끊기는 조용히 지나간다. AI가 의도를 중복 서술해도 트랜잭션이 안 깨지게 하려는 것이다.
+  **거부를 되살리지 말 것** — 대신 사이클·다중입력·없는 노드·없는 파라미터는 그대로 던진다.
+  `commands.check.ts`와 `shapes.check.ts`가 이 구분을 둘 다 검사한다.
 - **`train()`은 한 벌뿐이다.** 서버가 자기 루프를 따로 가지면 CLI에서 되는 게 UI에서 안 된다.
 - **학습 중 그래프 편집을 막지 않는다.** 학습 도는 중에도 AI한테 "이거 고쳐줘"를 할 수 있어야
   한다(8번). 돌고 있는 런은 시작 시점 그래프로 끝까지 가고, 편집은 다음 런부터 반영된다.
@@ -190,25 +194,13 @@ handleBounds가 없어 연결 히트테스트도 실패한다. React Flow 버그
   첫 요청의 수십 초는 Ollama 콜드 로드다. **스키마는 범인이 아니다** — 8.4KB에 `$defs`
   16개지만 3b가 그걸로 1.5초에 뱉는다.
 
-- **8b가 `insert_nodes` 뒤에 중복 배선을 또 붙인다 — 트랜잭션이 통째로 튕긴다.**
-  이게 지금 로컬 모델의 가장 큰 실패다. 모델이 내는 건:
-
-  ```json
-  {"op":"insert_nodes","after":"input","nodes":[...conv2_1, conv2_2...]}
-  {"op":"disconnect","src":"input","dst":"flatten"}      <- 이미 insert_nodes가 끊었다
-  {"op":"connect","src":"input","dst":"conv2_1"}          <- 이미 이어졌다
-  ```
-
-  `insert_nodes`만 남기면 **통과한다** (`input->conv2_1->conv2_2->flatten`, 정확히 맞다).
-  뒤 두 줄 때문에 `없는 엣지: 'input' -> 'flatten'`으로 전부 버려진다.
-  **고칠 자리는 `ai/agent.py`의 SYSTEM이다** — "insert_nodes를 썼으면 그 뒤에
-  disconnect/connect를 덧붙이지 마라"를 명시할 것. 이미 "직접 쓰지 마라"는 있지만
-  모델이 "대신"이 아니라 "추가로"로 읽는다.
-
-- **학습 설정(epochs/lr/batch_size)을 바꾸는 command가 없다.** 8b가 `set_param id="train"`을
-  시도했고 `없는 노드: 'train'`으로 튕겼다. TrainConfig는 노드가 아니라 그래프의 필드다.
-  프롬프트에 "못 바꾼다"를 적든지, `set_train` op를 만들든지 정해야 한다.
-
+- **8b가 `insert_nodes` 뒤에 중복 배선을 덧붙이는 문제는 닫혔다.** 프롬프트로 막으려다
+  절반만 먹어서(세 후보 중 하나) command 레이어를 멱등하게 바꿨다. 지금은 모델이
+  `disconnect`/`connect`를 덧붙여도 후보가 그대로 적용된다. 거부는 안 풀렸다 —
+  3b가 내던 `set_param key="shape"`과 다중입력은 여전히 튕긴다.
+- **학습 설정(epochs/lr/batch_size)을 바꾸는 command가 없다.** 프롬프트에 "못 바꾼다"를
+  적어서 모델이 `set_param id="train"`을 시도하는 건 멈췄다(후보 0개 + 안내 메시지).
+  정말 바꾸고 싶으면 `set_train` op를 만들어야 한다 — 아직 안 만들었다.
 - **Anthropic 경로는 응답을 받아본 적이 없다.** 키 인증·모델 접근까지 통과하고 크레딧
   부족으로 막혔다. 크레딧이 생기면 `messages.parse`의 `parsed_output`이 `Reply`로 풀리는지
   한 번 확인할 것.

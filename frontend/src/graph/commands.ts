@@ -59,10 +59,18 @@ function reaches(g: GraphState, from: NodeId, to: NodeId): boolean {
 /**
  * connect가 거부되는 이유. 없으면 null.
  * isValidConnection이 같은 규칙을 써야 해서 밖으로 뺐다 (shapes.ts의 connectionError).
+ *
+ * **이미 원하는 상태면 거부가 아니다** — 같은 엣지를 또 이으라는 건 no-op이다.
+ * dst에 '다른' 입력이 있을 때만 막는다. AI가 의도를 중복 서술해도 트랜잭션이 안 깨진다.
  */
+const hasEdge = (g: GraphState, src: NodeId, dst: NodeId) =>
+  g.edges.some((e) => e.src === src && e.dst === dst);
+
 export function connectError(g: GraphState, src: NodeId, dst: NodeId): string | null {
   for (const id of [src, dst]) if (!g.nodes.some((n) => n.id === id)) return `없는 노드: '${id}'`;
   if (src === dst) return `'${src}'를 자기 자신에 연결할 수 없다.`;
+  // 이 엣지가 이미 있으면 원하는 상태다 — 아래 다중입력 검사에 자기 자신이 걸리기 전에 빠진다.
+  if (hasEdge(g, src, dst)) return null;
   if (g.edges.some((e) => e.dst === dst))
     return `'${dst}'에는 이미 입력이 있다. 다입력 노드는 아직 없다.`;
   if (reaches(g, dst, src)) return `'${src}' -> '${dst}'는 사이클을 만든다.`;
@@ -72,12 +80,14 @@ export function connectError(g: GraphState, src: NodeId, dst: NodeId): string | 
 function connect(g: GraphState, src: NodeId, dst: NodeId): void {
   const err = connectError(g, src, dst);
   if (err) throw new CommandError(err);
+  if (hasEdge(g, src, dst)) return; // 멱등: 중복 엣지를 만들지 않는다
   g.edges.push({ src, dst });
 }
 
 function disconnect(g: GraphState, src: NodeId, dst: NodeId): void {
+  for (const id of [src, dst]) find(g, id); // 없는 노드는 멱등이 아니라 오타다. 거부한다.
   const i = g.edges.findIndex((e) => e.src === src && e.dst === dst);
-  if (i < 0) throw new CommandError(`없는 엣지: '${src}' -> '${dst}'`);
+  if (i < 0) return; // 멱등: 이미 끊겨 있으면 원하는 상태다
   g.edges.splice(i, 1);
 }
 

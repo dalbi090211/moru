@@ -59,7 +59,10 @@ assert.equal(connectionError(g, "in", "c1"), null, "3D -> conv는 된다");
 assert.match(connectionError(g, "in", "fc") ?? "", /1D 입력/, "3D를 linear에 꽂으면 안 된다");
 assert.match(connectionError(g, "fl", "c1") ?? "", /3D 입력/, "1D를 conv에 꽂으면 안 된다");
 // 구조 규칙도 그대로 산다
-assert.match(connectionError(g, "in", "fl") ?? "", /이미 입력이 있다/);
+assert.match(connectionError(g, "fc", "fl") ?? "", /이미 입력이 있다/, "dst에 '다른' 입력이 있으면 거부");
+// 이미 있는 그 엣지를 다시 긋는 건 거부가 아니다 — 원하는 상태라 no-op이다.
+// 캔버스에서 같은 핀을 다시 끌어도 빨갛게 안 변한다.
+assert.equal(connectionError(g, "in", "fl"), null, "같은 엣지 재연결은 통과");
 assert.match(connectionError(g, "fl", "in") ?? "", /사이클/);
 assert.match(connectionError(g, "in", "in") ?? "", /자기 자신/);
 // 상류 shape을 모르면 막지 않는다 (편집 중에는 늘 덜 연결돼 있다)

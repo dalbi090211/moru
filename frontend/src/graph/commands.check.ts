@@ -44,6 +44,45 @@ rejects("자기 자신", { op: "connect", src: "in", dst: "in" });
 rejects("이미 입력이 있다", { op: "add_node", node: FC }, { op: "connect", src: "fc", dst: "relu" });
 rejects("사이클", { op: "connect", src: "relu", dst: "in" });
 rejects("없는 파라미터", { op: "set_param", id: "relu", key: "out_features", value: 4 });
+
+// ── 멱등: 이미 원하는 상태면 통과, 구조가 틀린 것만 거부 ──────────────
+// AI는 의도를 중복 서술한다 (insert_nodes가 이미 이은 걸 또 connect). 거기서 트랜잭션이
+// 깨지면 멀쩡한 후보가 통째로 버려진다. 거부해야 할 것은 그대로 거부한다.
+
+// 같은 엣지를 또 이으라는 건 no-op이다 — 엣지가 겹쳐 생기지도 않는다
+const reconnected = run(chain, { op: "connect", src: "in", dst: "relu" });
+assert.deepEqual(reconnected.edges, [{ src: "in", dst: "relu" }], "같은 엣지 재연결은 no-op이다");
+
+// 그런데 dst에 '다른' 입력이 있으면 여전히 거부다 (멱등이 다중입력을 열어주면 안 된다)
+rejects("이미 입력이 있다", { op: "add_node", node: FC }, { op: "connect", src: "fc", dst: "relu" });
+
+// 없는 엣지를 끊으라는 것도 no-op이다
+assert.deepEqual(
+  run(chain, { op: "disconnect", src: "relu", dst: "in" }).edges,
+  [{ src: "in", dst: "relu" }],
+  "없는 엣지 disconnect는 그래프를 안 건드린다",
+);
+
+// 실제로 걸렸던 모양: insert_nodes 뒤에 모델이 중복 배선을 덧붙여도 살아남는다
+const redundant = run(
+  chain,
+  { op: "insert_nodes", after: "in", nodes: [FC] },
+  { op: "disconnect", src: "in", dst: "relu" }, // insert_nodes가 이미 끊었다
+  { op: "connect", src: "in", dst: "fc" }, // 이미 이어졌다
+  { op: "connect", src: "fc", dst: "relu" }, // 이미 이어졌다
+);
+assert.deepEqual(redundant.edges, [
+  { src: "in", dst: "fc" },
+  { src: "fc", dst: "relu" },
+]);
+
+// 멱등이 다른 거부를 풀어주지 않는다
+rejects(
+  "사이클",
+  { op: "connect", src: "in", dst: "relu" }, // 중복 서술 — 여기선 통과한다
+  { op: "connect", src: "relu", dst: "in" }, // 사이클은 그래도 막힌다
+);
+rejects("없는 노드", { op: "disconnect", src: "in", dst: "없음" });
 rejects("모르는 노드 타입", { op: "add_node", node: node("bn", "batchnorm") }); // NODE_SPECS에 없다
 
 // insert_nodes: in -> relu 사이에 linear가 끼어든다
