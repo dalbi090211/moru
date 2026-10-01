@@ -12,9 +12,19 @@ cd backend  && uv run python train.py ../examples/mnist_cnn.graph.json --check
 
 전부 초록인 상태에서 시작할 것.
 
-AI 편집을 쓰려면 `backend/.env.example`을 `backend/.env`로 복사하고 `ANTHROPIC_API_KEY`를
-채운다 (키는 이것 하나뿐이다). sidecar만 읽으므로 프론트 번들에는 안 들어간다.
-키가 없거나 비어 있으면 `/ai/edit`이 503으로 이유를 돌려주고 나머지 앱은 그대로 돈다.
+AI 편집은 **로컬 모델**과 **API 모델** 둘 다 된다. `backend/.env.example`을
+`backend/.env`로 복사해서 한쪽만 채우면 된다 — `MORU_AI_BASE_URL`이 있으면 OpenAI 호환
+(Ollama / LM Studio / llama.cpp), 없으면 anthropic이다. sidecar만 읽으므로 프론트 번들에는
+안 들어간다. 아무것도 안 채우면 `/ai/edit`만 503을 돌려주고 나머지 앱은 그대로 돈다.
+
+```bash
+# 로컬 (구조 편집 검증용)
+MORU_AI_BASE_URL=http://127.0.0.1:11434/v1
+MORU_AI_MODEL=qwen3:8b
+
+# API (진단 요청용 — 출력 샘플 이미지가 붙으면 이쪽이 필요하다)
+ANTHROPIC_API_KEY=sk-ant-...
+```
 
 앱을 띄우려면 sidecar와 프론트를 각각 올린다 (Tauri 셸은 아직 없다 — 11번):
 
@@ -91,13 +101,20 @@ dockview/react-mosaic 없이 그냥 flex 4단(라이브러리 · 캔버스+차�
 - 거부된 후보의 이유는 `graphStore.error`에 담겨 채팅 패널에 뜬다 (사이클, 중복 id, shape 불일치).
 - 프롬프트에 그래프 + 추론된 shape + **마지막 학습 결과**를 같이 넘긴다. 컴파일이 안 되는
   그래프면 그 오류도 재료로 넘긴다 — "고쳐줘"가 바로 그 상태에서 온다.
-- 모델은 `claude-opus-5`. 호출은 `asyncio.to_thread`로 보낸다 (동기 SDK라 이벤트 루프를 막으면
-  학습 metric 스트림이 끊긴다).
+- **provider는 둘이다.** `MORU_AI_BASE_URL`이 있으면 OpenAI 호환 `/chat/completions`,
+  없으면 anthropic(`claude-opus-5`). `MORU_AI_MODEL`은 양쪽 모두에 먹는다.
+  호출은 `asyncio.to_thread`로 보낸다 (둘 다 동기라 이벤트 루프를 막으면 metric 스트림이 끊긴다).
+- **OpenAI 호환 쪽은 `openai` SDK를 안 쓴다.** 127.0.0.1로 POST 한 번이라 urllib로 충분하다.
+  원격 모델이나 스트리밍이 필요해지면 그때 SDK로 간다.
+- **스키마를 반드시 같이 보낸다** (`response_format.json_schema`). 로컬 모델은 강제하지 않으면
+  JSON이 계속 깨진다. 그래도 `<think>...</think>`와 ```` ```json ```` 울타리는 자주 붙어서
+  `_parse_reply`가 벗긴다 — 안 벗기면 "스키마 불일치"로 보이지만 JSON은 멀쩡하다.
 
 | 어디 | 뭘 아는가 |
 |---|---|
 | `backend/commands.py` | 편집 명령 타입. **코어다** — ai/를 떼어내도 남는다 |
-| `backend/ai/agent.py` | 프롬프트 + 모델 호출. 코어는 이 패키지를 import하지 않는다 |
+| `backend/ai/agent.py` | 프롬프트 + provider 분기. 코어는 이 패키지를 import하지 않는다 |
+| `backend/ai/openai_compat.py` | OpenAI 호환 `/chat/completions` 어댑터 (urllib, 의존성 0) |
 | `frontend/src/ai/sessionStore.ts` | 대화 + 후보 적용. **zundo 없음** |
 | `frontend/src/ai/ChatPanel.tsx` | 채팅 UI. 후보를 보여주기만 하고 적용은 사람이 누른다 |
 
@@ -163,12 +180,41 @@ handleBounds가 없어 연결 히트테스트도 실패한다. React Flow 버그
   구조(사이클·중복 id·다중 입력)는 거부되므로 최악은 아니고, 학습 시작할 때 서버가 또 잡는다.
   그래도 후보를 누른 순간 캔버스가 빨개지는 건 나쁜 경험이다 — 적용 전에 `connectionError`로
   미리 걸러 "이 후보는 shape이 안 맞는다"를 보여주는 게 다음 개선이다.
-- **모델 응답을 받아본 적은 아직 없다.** 요청이 API까지 가는 건 확인했다(키 인증 통과,
-  모델 접근 OK). 거기서 크레딧 부족으로 막혔고, 그 오류가 패널에 읽히게 나오는 것까지 봤다.
-  크레딧을 넣으면 **첫 요청을 한 번 해볼 것** — 남은 미검증은 응답 쪽이다:
-  `messages.parse`의 `parsed_output`이 `Reply`로 풀리는지, 후보가 실제로 1개/2~3개로 갈리는지,
-  모델이 낸 command가 `applyCommand`를 통과하는지.
-- **AI 응답 지연에 타임아웃이 없다.** 느리면 "생각 중…"이 계속 떠 있고 취소도 못 한다.
+- **로컬 경로는 끝까지 돈다. 남은 건 모델 품질과 프롬프트다.** Ollama 0.35 실측:
+
+  | 모델 | 한 턴 | 결과 |
+  |---|---|---|
+  | `qwen2.5:3b` | 8~10초 | 스키마는 통과, 내용은 엉망. 앱이 전부 거부 |
+  | `qwen3:8b` | 36~130초 | 구조는 맞는다. `insert_nodes`를 쓰고, 결정적 요청엔 후보 1개, 애매한 요청엔 3개 |
+
+  첫 요청의 수십 초는 Ollama 콜드 로드다. **스키마는 범인이 아니다** — 8.4KB에 `$defs`
+  16개지만 3b가 그걸로 1.5초에 뱉는다.
+
+- **8b가 `insert_nodes` 뒤에 중복 배선을 또 붙인다 — 트랜잭션이 통째로 튕긴다.**
+  이게 지금 로컬 모델의 가장 큰 실패다. 모델이 내는 건:
+
+  ```json
+  {"op":"insert_nodes","after":"input","nodes":[...conv2_1, conv2_2...]}
+  {"op":"disconnect","src":"input","dst":"flatten"}      <- 이미 insert_nodes가 끊었다
+  {"op":"connect","src":"input","dst":"conv2_1"}          <- 이미 이어졌다
+  ```
+
+  `insert_nodes`만 남기면 **통과한다** (`input->conv2_1->conv2_2->flatten`, 정확히 맞다).
+  뒤 두 줄 때문에 `없는 엣지: 'input' -> 'flatten'`으로 전부 버려진다.
+  **고칠 자리는 `ai/agent.py`의 SYSTEM이다** — "insert_nodes를 썼으면 그 뒤에
+  disconnect/connect를 덧붙이지 마라"를 명시할 것. 이미 "직접 쓰지 마라"는 있지만
+  모델이 "대신"이 아니라 "추가로"로 읽는다.
+
+- **학습 설정(epochs/lr/batch_size)을 바꾸는 command가 없다.** 8b가 `set_param id="train"`을
+  시도했고 `없는 노드: 'train'`으로 튕겼다. TrainConfig는 노드가 아니라 그래프의 필드다.
+  프롬프트에 "못 바꾼다"를 적든지, `set_train` op를 만들든지 정해야 한다.
+
+- **Anthropic 경로는 응답을 받아본 적이 없다.** 키 인증·모델 접근까지 통과하고 크레딧
+  부족으로 막혔다. 크레딧이 생기면 `messages.parse`의 `parsed_output`이 `Reply`로 풀리는지
+  한 번 확인할 것.
+- **타임아웃이 로컬 경로에만 있다** (`MORU_AI_TIMEOUT`, 기본 180초). anthropic 경로와
+  프론트엔드에는 없다 — 느리면 "생각 중…"이 계속 떠 있고 취소도 못 한다.
+  로컬 모델은 한 턴에 2분을 넘기므로 취소 버튼이 곧 필요해진다.
 - **대화는 새로고침하면 사라진다.** `sessionStore`는 메모리에만 있다.
 - 지난 대화는 마지막 10턴만 모델에 넘긴다. 후보 JSON은 안 넘긴다 (말만).
 - **로컬 모델(ollama)은 아직 없다.** API 모델뿐이다. 붙일 때 GPU 경합을 봐야 한다 —

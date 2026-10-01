@@ -105,4 +105,102 @@ with tempfile.TemporaryDirectory() as tmp:
     agent.BACKEND = pathlib.Path(tmp)
     agent._load_env()
 
+# ── OpenAI 호환 어댑터 ───────────────────────────────────────────────
+# 네트워크를 타지 않는다. urlopen을 가짜로 바꿔서 "무엇을 보내는가"만 본다.
+from ai import openai_compat
+
+_FAKE_REPLY = json.dumps({
+    "message": "conv를 하나 넣자.",
+    "proposals": [{"label": "conv 추가", "reason": "표현력", "commands": [
+        {"op": "set_param", "id": "fc1", "key": "out_features", "value": 64},
+    ]}],
+}, ensure_ascii=False)
+
+sent: dict = {}
+
+
+class _FakeResponse:
+    def __init__(self, content):
+        self._body = json.dumps({"choices": [{"message": {"content": content}}]}).encode()
+
+    def read(self):
+        return self._body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        return False
+
+
+def _fake_urlopen(content):
+    def urlopen(request, timeout=None):
+        sent["url"] = request.full_url
+        sent["timeout"] = timeout
+        sent["headers"] = dict(request.header_items())
+        sent["body"] = json.loads(request.data.decode("utf-8"))
+        return _FakeResponse(content)
+    return urlopen
+
+
+real_urlopen = openai_compat.urllib.request.urlopen
+openai_compat.urllib.request.urlopen = _fake_urlopen(_FAKE_REPLY)
+
+# base_url 끝의 슬래시가 있든 없든 같은 곳으로 간다
+for base in ("http://127.0.0.1:11434/v1", "http://127.0.0.1:11434/v1/"):
+    openai_compat.chat(base_url=base, model="m", api_key="local", system="s",
+                       messages=[{"role": "user", "content": "u"}], schema={"type": "object"})
+    assert sent["url"] == "http://127.0.0.1:11434/v1/chat/completions", sent["url"]
+
+assert sent["body"]["messages"][0] == {"role": "system", "content": "s"}, "system이 맨 앞이 아니다"
+assert sent["body"]["stream"] is False
+# 스키마를 안 보내면 로컬 모델 JSON이 계속 깨진다 (CLAUDE.md 알려진 함정)
+assert sent["body"]["response_format"]["type"] == "json_schema"
+assert sent["body"]["response_format"]["json_schema"]["schema"] == {"type": "object"}
+
+# ── provider 분기 + 응답 파싱 ────────────────────────────────────────
+agent.BACKEND = pathlib.Path(tempfile.gettempdir()) / "moru-no-such-dir"  # .env 안 읽게
+os.environ["MORU_AI_BASE_URL"] = "http://127.0.0.1:11434/v1"
+os.environ["MORU_AI_MODEL"] = "qwen2.5-coder:7b"
+
+reply = agent.propose("fc1을 64로", g)
+assert sent["body"]["model"] == "qwen2.5-coder:7b", "모델 이름이 안 실렸다"
+assert reply.proposals[0].commands[0].root.value == 64
+assert "## 현재 그래프" in sent["body"]["messages"][1]["content"], "컨텍스트가 안 실렸다"
+assert sent["timeout"] == 180.0
+
+# 로컬 모델이 흔히 붙이는 군더더기를 벗긴다
+for wrapped in (
+    f"```json\n{_FAKE_REPLY}\n```",
+    f"<think>음... conv가 낫겠다</think>\n{_FAKE_REPLY}",
+    f"<think>길게 생각</think>\n```json\n{_FAKE_REPLY}\n```",
+):
+    assert agent._parse_reply(wrapped).proposals[0].label == "conv 추가", wrapped[:40]
+
+# 못 읽을 걸 뱉으면 사람이 뭘 할지 아는 메시지로 바뀐다
+try:
+    agent._parse_reply("미안하지만 그건 좀")
+    raise AssertionError("쓰레기가 통과했다")
+except agent.AiUnavailable as e:
+    assert "받은 것" in str(e)
+
+# BASE_URL만 있고 MODEL이 없으면 바로 말해준다 (조용히 anthropic으로 새지 않는다)
+del os.environ["MORU_AI_MODEL"]
+try:
+    agent.propose("x", g)
+    raise AssertionError("MODEL 없이 통과했다")
+except agent.AiUnavailable as e:
+    assert "MORU_AI_MODEL" in str(e)
+
+# 못 붙으면 서버가 안 떠 있다는 걸 알려준다
+openai_compat.urllib.request.urlopen = real_urlopen
+os.environ["MORU_AI_MODEL"] = "m"
+os.environ["MORU_AI_BASE_URL"] = "http://127.0.0.1:1/v1"  # 아무도 안 듣는 포트
+os.environ["MORU_AI_TIMEOUT"] = "2"
+try:
+    agent.propose("x", g)
+    raise AssertionError("죽은 포트에 붙었다")
+except agent.AiUnavailable as e:
+    assert "못 붙었다" in str(e), e
+
 print("ai/check.py OK")

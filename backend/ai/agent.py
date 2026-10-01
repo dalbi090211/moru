@@ -12,6 +12,7 @@ AI 편집에도 공짜로 붙는다. 출력 스키마는 `backend/commands.py`�
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 from typing import get_args
 
@@ -20,6 +21,9 @@ from pydantic import BaseModel, Field
 from commands import Command
 from schema import Graph, Node
 
+from . import openai_compat
+
+# anthropic을 쓸 때의 기본 모델. MORU_AI_MODEL이 있으면 그쪽이 이긴다.
 MODEL = "claude-opus-5"
 # backend/ 안이다. sidecar만 키를 읽으므로 읽는 쪽 옆에 둔다 — 루트에도 두면
 # 어느 쪽이 먹는지 헷갈린다.
@@ -148,10 +152,30 @@ def _get_client():
         raise AiUnavailable("anthropic SDK가 없다. `uv sync`를 돌려라.") from e
     if not (os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN")):
         raise AiUnavailable(
-            "ANTHROPIC_API_KEY가 없다. backend/.env.example을 backend/.env로 복사하고 키를 넣어라."
+            "모델이 설정되지 않았다. backend/.env에 ANTHROPIC_API_KEY를 넣거나, "
+            "로컬 모델을 쓰려면 MORU_AI_BASE_URL과 MORU_AI_MODEL을 채워라."
         )
     _client = anthropic.Anthropic()
     return _client
+
+
+# ── 응답 파싱 ─────────────────────────────────────────────────────────
+# 로컬 모델은 스키마를 줘도 주변에 군더더기를 붙인다. 두 가지가 압도적으로 흔해서
+# 여기서 벗긴다 — 안 벗기면 "스키마에 안 맞음"으로 보이지만 사실은 JSON이 멀쩡하다.
+
+_THINK = re.compile(r"<think>.*?</think>\s*", re.S)  # qwen3, deepseek-r1 류
+_FENCE = re.compile(r"\A\s*```(?:json)?\s*|\s*```\s*\Z")  # ```json ... ```
+
+
+def _parse_reply(text: str) -> Reply:
+    cleaned = _FENCE.sub("", _THINK.sub("", text)).strip()
+    try:
+        return Reply.model_validate_json(cleaned)
+    except ValueError as e:
+        raise AiUnavailable(
+            "모델이 스키마에 안 맞는 걸 뱉었다. 작은 모델이면 흔하다 — "
+            f"더 큰 모델이나 instruct 계열로 바꿔봐라. 받은 것: {cleaned[:300]}"
+        ) from e
 
 
 Turn = dict  # {"role": "user"|"assistant", "content": str}
@@ -165,18 +189,62 @@ def propose(
     error: str | None = None,
     run: dict | None = None,
 ) -> Reply:
-    """한 턴. 편집을 적용하지는 않는다 — 후보를 돌려줄 뿐이고 고르는 건 사람이다."""
+    """한 턴. 편집을 적용하지는 않는다 — 후보를 돌려줄 뿐이고 고르는 건 사람이다.
+
+    provider는 `MORU_AI_BASE_URL`이 있으면 OpenAI 호환(Ollama/LM Studio), 없으면 anthropic이다.
+    """
+    _load_env()
+    system = SYSTEM.format(catalog=_node_catalog())
+    messages = [
+        *(history or []),
+        {"role": "user", "content": f"{_context(graph, shapes, error, run)}\n\n## 요청\n{message}"},
+    ]
+
+    base_url = os.environ.get("MORU_AI_BASE_URL", "").strip()
+    return _call_openai(base_url, system, messages) if base_url else _call_anthropic(system, messages)
+
+
+def _call_openai(base_url: str, system: str, messages: list[Turn]) -> Reply:
+    model = os.environ.get("MORU_AI_MODEL", "").strip()
+    if not model:
+        raise AiUnavailable(
+            "MORU_AI_BASE_URL은 있는데 MORU_AI_MODEL이 없다. "
+            "`ollama list`나 LM Studio에서 모델 이름을 확인해 backend/.env에 넣어라."
+        )
+    try:
+        timeout = float(os.environ.get("MORU_AI_TIMEOUT", "180"))
+    except ValueError:
+        timeout = 180.0
+
+    try:
+        text = openai_compat.chat(
+            base_url=base_url,
+            model=model,
+            # 로컬 서버는 대개 아무 값이나 받는다. 진짜 키가 필요한 게이트웨이면 .env에 넣는다.
+            api_key=os.environ.get("MORU_AI_API_KEY", "local"),
+            system=system,
+            messages=messages,
+            schema=Reply.model_json_schema(),
+            schema_name="moru_reply",
+            timeout=timeout,
+        )
+    except openai_compat.CallFailed as e:
+        raise AiUnavailable(str(e)) from e
+    return _parse_reply(text)
+
+
+def _call_anthropic(system: str, messages: list[Turn]) -> Reply:
     client = _get_client()
-    messages = [*(history or []), {"role": "user", "content": f"{_context(graph, shapes, error, run)}\n\n## 요청\n{message}"}]
+    model = os.environ.get("MORU_AI_MODEL", "").strip() or MODEL
 
     import anthropic  # _get_client가 이미 통과시켰으므로 여기선 있다
 
     try:
         # 스키마는 output_format이 강제한다. Opus 5는 thinking이 기본으로 켜져 있어서 안 넘긴다.
         response = client.messages.parse(
-            model=MODEL,
+            model=model,
             max_tokens=16000,
-            system=SYSTEM.format(catalog=_node_catalog()),
+            system=system,
             messages=messages,
             output_format=Reply,
         )
