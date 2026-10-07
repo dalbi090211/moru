@@ -70,6 +70,8 @@ export const graphTemporal = useGraphStore.temporal.getState;
  * ponytail: 파라미터 값까지는 검증 안 한다. 학습 시작할 때 pydantic이 잡는다.
  */
 export function loadGraph(g: Graph): void {
+  // 파일은 아무 JSON이나 올 수 있다 (examples/shape_cases.json 같은). 모양부터 본다.
+  if (!Array.isArray(g?.nodes)) throw new Error("그래프 파일이 아니다 — nodes 배열이 없다");
   const { nodes, apply } = useGraphStore.getState();
   // 좌표 없는 노드는 여기서 자리를 받는다. 안 하면 전부 (0,0)에 겹쳐서 뭉친다.
   const placed = autoLayout({ nodes: g.nodes, edges: g.edges ?? [] });
