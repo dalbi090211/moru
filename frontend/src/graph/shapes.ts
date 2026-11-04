@@ -40,6 +40,7 @@ export function outputShape(node: GraphNode, input: Shape | null): Shape {
   };
 
   switch (node.type) {
+    case "dataset":
     case "input":
       if (![1, 3].includes(node.shape.length) || node.shape.some((d) => d <= 0))
         throw new ShapeError(`'${node.id}' input shape이 이상하다: [${node.shape}]`);

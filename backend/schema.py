@@ -29,6 +29,14 @@ class InputNode(NodeBase):
     shape: list[int]  # 배치 차원 제외. MNIST = [1, 28, 28]
 
 
+class DatasetNode(NodeBase):
+    type: Literal["dataset"]
+    path: str = Field(min_length=1)
+    kind: Literal["imagefolder", "csv"]
+    shape: list[int]
+    classes: int = Field(ge=2)
+
+
 class Conv2dNode(NodeBase):
     type: Literal["conv2d"]
     out_channels: int = Field(gt=0)
@@ -57,7 +65,7 @@ class FlattenNode(NodeBase):
 
 
 Node = Annotated[
-    Union[InputNode, Conv2dNode, LinearNode, ReLUNode, MaxPool2dNode, FlattenNode],
+    Union[InputNode, DatasetNode, Conv2dNode, LinearNode, ReLUNode, MaxPool2dNode, FlattenNode],
     Field(discriminator="type"),
 ]
 

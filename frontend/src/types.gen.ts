@@ -23,7 +23,7 @@ export interface Root {
   command: Command;
 }
 export interface Graph {
-  nodes: (InputNode | Conv2DNode | LinearNode | ReLUNode | MaxPool2DNode | FlattenNode)[];
+  nodes: (InputNode | DatasetNode | Conv2DNode | LinearNode | ReLUNode | MaxPool2DNode | FlattenNode)[];
   edges?: Edge[];
   train?: TrainConfig;
 }
@@ -40,6 +40,15 @@ export interface InputNode {
 export interface NodeUI {
   x: number;
   y: number;
+}
+export interface DatasetNode {
+  id: string;
+  ui?: NodeUI | null;
+  type: "dataset";
+  path: string;
+  kind: "imagefolder" | "csv";
+  shape: number[];
+  classes: number;
 }
 export interface Conv2DNode {
   id: string;
@@ -85,7 +94,7 @@ export interface TrainConfig {
 }
 export interface AddNode {
   op: "add_node";
-  node: InputNode | Conv2DNode | LinearNode | ReLUNode | MaxPool2DNode | FlattenNode;
+  node: InputNode | DatasetNode | Conv2DNode | LinearNode | ReLUNode | MaxPool2DNode | FlattenNode;
 }
 /**
  * after 노드 뒤에 체인을 끼워 넣는다. "여기 conv 2개 넣어줘"가 이걸로 온다.
@@ -93,7 +102,7 @@ export interface AddNode {
 export interface InsertNodes {
   op: "insert_nodes";
   after: string;
-  nodes: (InputNode | Conv2DNode | LinearNode | ReLUNode | MaxPool2DNode | FlattenNode)[];
+  nodes: (InputNode | DatasetNode | Conv2DNode | LinearNode | ReLUNode | MaxPool2DNode | FlattenNode)[];
 }
 export interface Connect {
   op: "connect";

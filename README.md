@@ -68,6 +68,21 @@ ANTHROPIC_API_KEY=sk-ant-...
 `MORU_AI_BASE_URL`이 있으면 OpenAI 호환 엔드포인트로, 없으면 Anthropic으로 간다.
 로컬 모델은 한 턴에 수십 초~수 분 걸린다 (`MORU_AI_TIMEOUT`, 기본 180초).
 
+## 데이터 드래그 앤 드롭
+
+Tauri 앱 창에 CSV 파일 또는 이미지 데이터셋 폴더를 하나씩 놓는다.
+기존 Input/Dataset을 교체하면서 id와 연결을 유지한다. Ctrl+Z로 한 번에 되돌린다.
+빈 캔버스라면 Dataset만 추가된다. 모델 노드와 출력 클래스 수는 직접 맞춘다.
+
+- CSV: 헤더 필수. 마지막 열이 클래스 정답이고 나머지는 유한한 숫자 입력이다.
+- 이미지: `동물/cat/*.png`, `동물/dog/*.png`처럼 클래스별 하위 폴더를 만든 뒤
+  `동물` 폴더를 놓는다. RGB로 읽고 첫 이미지 크기로 맞춘다.
+- 학습/검증은 고정 시드로 약 80/20 분할한다. 별도 정규화는 하지 않는다.
+- 원본은 복사하지 않고 경로만 그래프에 저장한다. 옮기거나 내용을 바꾸면 다시 놓는다.
+
+Python 코드를 변경한 뒤에는 sidecar도 재시작해야 한다. `tauri dev`를 종료하고 다시
+실행한다. 별도로 실행한 sidecar가 있다면 그것도 재시작한다.
+
 ## 버전 히스토리
 
 학습을 시작할 때마다 버전이 하나 쌓인다. 왼쪽 패널의 히스토리에서 누르면 그때 그래프가
@@ -99,6 +114,7 @@ uv run python train.py ../examples/mnist_cnn.graph.json           # 실제 학�
 
 ```bash
 cd frontend && npm run build && npm run check && npm run lint
+cd backend  && uv run python data_check.py   # 임시 CSV/이미지 판별·실제 학습
 cd backend  && uv run python compile.py      # shape 대조표
 cd backend  && uv run python runs.py         # 런 상태 기계
 cd backend  && uv run python history.py      # 버전 저장/목록/삭제

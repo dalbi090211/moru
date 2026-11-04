@@ -78,6 +78,7 @@ SYSTEM = """너는 신경망 그래프 에디터의 편집 도우미다. 사용�
 ## 노드 종류
 {catalog}
 
+`dataset`은 사용자가 파일을 놓아서 만드는 입력이다. path/kind/shape/classes를 수정하거나 임의로 만들지 마라.
 `input`은 shape을 직접 들고 있는 시작점이다(배치 차원 제외). `flatten`은 전부 곱해서 1D로,
 `linear`는 1D만 받고, `conv2d`/`maxpool2d`는 3D(C,H,W)만 받는다.
 

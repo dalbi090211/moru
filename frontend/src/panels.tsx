@@ -3,6 +3,7 @@ import { shallow } from "zustand/shallow";
 import { useCallback, useEffect, type ChangeEvent } from "react";
 import { NODE_SPECS, formatParam as format, parseParam, type NodeKind, type ParamSpec } from "./nodes/specs";
 import { addNodeAt, graphTemporal, loadGraph, setError, toGraph, useGraphStore } from "./graph/graphStore";
+import { importDataset } from "./graph/dataset";
 import HistoryPanel from "./run/HistoryPanel";
 import { isTauri, onFileDrop, openGraph, readGraph, saveGraph } from "./platform";
 
@@ -18,7 +19,7 @@ const BTN = "rounded border border-zinc-700 bg-zinc-900 px-2 py-1 hover:bg-zinc-
 export function NodeList({ onPick }: { onPick: (kind: NodeKind) => void }) {
   return (
     <>
-      {Object.entries(NODE_SPECS).map(([kind, spec]) => (
+      {Object.entries(NODE_SPECS).filter(([kind]) => kind !== "dataset").map(([kind, spec]) => (
         <button
           key={kind}
           onClick={() => onPick(kind as NodeKind)}
@@ -86,16 +87,17 @@ export function Toolbar() {
     void open(async () => file);
   };
 
-  // 창에 떨어진 그래프 JSON을 연다. **셸에서만 울린다** — 브라우저에는 줄 경로가 없다.
-  // 10번(데이터 드래그 앤 드롭)도 같은 입구를 쓴다. 거기선 경로를 sidecar로 넘긴다.
   useEffect(
-    () =>
-      onFileDrop((paths) => {
-        const graph = paths.find((p) => p.toLowerCase().endsWith(".json"));
-        if (!graph) return setError("그래프 JSON만 연다.");
-        readGraph(graph).then(apply, (err) => setError(String(err)));
-      }),
-    [apply],
+    () => onFileDrop((paths) => {
+      if (paths.length !== 1) return setError("파일 또는 데이터셋 폴더를 하나씩 놓아주세요.");
+      const path = paths[0];
+      if (path.toLowerCase().endsWith(".json")) {
+        readGraph(path).then(apply, (err) => setError(String(err)));
+      } else {
+        importDataset(path).then(() => fitView(), (err) => setError(String(err)));
+      }
+    }),
+    [apply, fitView],
   );
 
   const onSave = async () => {
@@ -127,6 +129,7 @@ export function Toolbar() {
       <button className={BTN} onClick={() => graphTemporal().redo()}>
         Redo
       </button>
+      {isTauri() && <span className="text-zinc-500">CSV · 이미지 폴더를 놓으면 Dataset으로 연결</span>}
       {error && <span className="truncate text-red-400">{error}</span>}
     </div>
   );
@@ -158,7 +161,8 @@ function ParamField({ id, name, spec, value }: {
         key={format(value)}
         defaultValue={format(value)}
         placeholder={spec.kind === "shape" ? "1, 28, 28" : String(spec.default ?? "기본값")}
-        onBlur={(e) => commit(e.target)}
+        readOnly={spec.readOnly}
+        onBlur={(e) => !spec.readOnly && commit(e.target)}
         onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
         className="w-full rounded border border-zinc-700 bg-zinc-950 px-2 py-1 font-mono text-xs outline-none focus:border-amber-400"
       />

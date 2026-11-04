@@ -97,6 +97,14 @@
         { "id": "c1", "type": "conv2d", "out_channels": 4 }
       ],
       "error": "c1"
+    },
+    {
+      "name": "CSV Dataset",
+      "chain": [
+        { "id": "data", "type": "dataset", "path": "unused.csv", "kind": "csv", "shape": [4], "classes": 2 },
+        { "id": "fc", "type": "linear", "out_features": 2 }
+      ],
+      "shapes": { "data": [4], "fc": [2] }
     }
   ]
 }

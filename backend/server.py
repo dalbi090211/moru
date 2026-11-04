@@ -61,6 +61,19 @@ def _fanout(ev: Event) -> None:
         q.put_nowait(ev)
 
 
+class DatasetRequest(BaseModel):
+    path: str
+
+
+@app.post("/datasets/inspect")
+def dataset_inspect(req: DatasetRequest):
+    from data import inspect_dataset
+    try:
+        return inspect_dataset(req.path)
+    except (ValueError, OSError) as e:
+        raise HTTPException(400, str(e)) from e
+
+
 @app.post("/runs")
 async def start_run(g: Graph, request: Request) -> dict:
     """학습 시작 전 서버 쪽 최종 검증 (CLAUDE.md 3번)이 여기에 붙어 있다.
@@ -73,7 +86,7 @@ async def start_run(g: Graph, request: Request) -> dict:
     """
     try:
         model, shapes = compile_graph(g)
-        build_training(g, model, shapes)
+        await asyncio.to_thread(build_training, g, model, shapes)
     except GraphError as e:
         raise HTTPException(400, str(e)) from e
     try:

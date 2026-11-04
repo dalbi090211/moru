@@ -1,5 +1,6 @@
 import type {
   Conv2DNode,
+  DatasetNode,
   FlattenNode,
   InputNode,
   LinearNode,
@@ -14,10 +15,12 @@ import type {
  * 노드마다 컴포넌트를 손으로 만들지 않는다.
  */
 
-export type ParamSpec =
+export type ParamSpec = (
   /** default: null = 백엔드 기본값에 맡긴다 (maxpool stride = kernel_size). */
   | { kind: "int"; label: string; default: number | null; min?: number }
-  | { kind: "shape"; label: string; default: number[] };
+  | { kind: "shape"; label: string; default: number[] }
+  | { kind: "text"; label: string; default: string }
+) & { readOnly?: boolean };
 
 /**
  * 노드의 파라미터 = pydantic 필드에서 id/type/ui를 뺀 것.
@@ -35,6 +38,18 @@ export type NodeSpec = {
 };
 
 export const NODE_SPECS = {
+  dataset: {
+    label: "Dataset",
+    accent: "bg-teal-600",
+    inputs: 0,
+    outputs: 1,
+    params: {
+      path: { kind: "text", label: "경로", default: "", readOnly: true },
+      kind: { kind: "text", label: "종류", default: "csv", readOnly: true },
+      shape: { kind: "shape", label: "shape", default: [1], readOnly: true },
+      classes: { kind: "int", label: "클래스", default: 2, readOnly: true },
+    } satisfies ParamsOf<DatasetNode>,
+  },
   input: {
     label: "Input",
     accent: "bg-emerald-600",
@@ -110,6 +125,7 @@ export function defaultParams(kind: NodeKind): NodeData["params"] {
 /** 입력창 문자열 -> 파라미터 값. 못 읽으면 undefined (편집을 버린다). */
 /** 못 읽었으면 undefined. 성공하면 set_param이 그대로 받는 타입이다 — 생성 스키마에서 가져온다. */
 export function parseParam(spec: ParamSpec, raw: string): SetParam["value"] | undefined {
+  if (spec.kind === "text" || spec.readOnly) return undefined;
   const text = raw.trim();
   if (spec.kind === "shape") {
     const dims = text.split(",").map((d) => Number(d.trim()));

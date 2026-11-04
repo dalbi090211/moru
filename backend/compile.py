@@ -15,6 +15,7 @@ from torch import nn
 
 from schema import (
     Conv2dNode,
+    DatasetNode,
     FlattenNode,
     Graph,
     InputNode,
@@ -47,7 +48,7 @@ def topo_order(g: Graph) -> tuple[list[str], dict[str, str | None]]:
         pred[e.dst] = e.src
         succ[e.src].append(e.dst)
 
-    inputs = [n.id for n in g.nodes if isinstance(n, InputNode)]
+    inputs = [n.id for n in g.nodes if isinstance(n, (InputNode, DatasetNode))]
     if len(inputs) != 1:
         raise GraphError(f"input 노드는 정확히 1개여야 한다. 현재 {len(inputs)}개.")
     orphans = sorted({n.id for n in g.nodes if pred[n.id] is None} - set(inputs))
@@ -86,7 +87,7 @@ def _build(node: Node, in_shape: Shape | None) -> tuple[nn.Module | None, Shape]
         return in_shape
 
     match node:
-        case InputNode():
+        case InputNode() | DatasetNode():
             if len(node.shape) not in (1, 3) or any(d <= 0 for d in node.shape):
                 raise GraphError(f"'{node.id}' input shape이 이상하다: {node.shape}")
             return None, tuple(node.shape)
@@ -180,18 +181,30 @@ DATASETS = {"mnist": {"input_shape": (1, 28, 28), "classes": 10}}
 def build_training(g: Graph, model: CompiledGraph, shapes: dict[str, Shape]):
     """(loss_fn, optimizer, cfg). 데이터셋과 그래프 입출력이 맞는지도 여기서 본다."""
     cfg = g.train
-    spec = DATASETS[cfg.dataset]
+    source = next(n for n in g.nodes if isinstance(n, (InputNode, DatasetNode)))
+    if isinstance(source, DatasetNode):
+        from data import inspect_dataset
+        try:
+            actual = inspect_dataset(source.path)
+        except (ValueError, OSError) as e:
+            raise GraphError(str(e)) from e
+        if (source.kind, source.shape, source.classes) != (actual.kind, actual.shape, actual.classes):
+            raise GraphError("데이터셋이 변경됐다. 다시 드롭해서 shape와 클래스 수를 갱신할 것.")
+        spec = {"input_shape": tuple(actual.shape), "classes": actual.classes}
+    else:
+        spec = DATASETS[cfg.dataset]
 
-    in_node = next(n for n in g.nodes if isinstance(n, InputNode))
+    in_node = source
+    dataset_name = source.kind if isinstance(source, DatasetNode) else cfg.dataset
     if tuple(in_node.shape) != spec["input_shape"]:
         raise GraphError(
-            f"input shape {tuple(in_node.shape)}이 {cfg.dataset}의 "
+            f"input shape {tuple(in_node.shape)}이 {dataset_name}의 "
             f"{spec['input_shape']}와 다르다."
         )
     out_shape = shapes[model.output_id]
     if out_shape != (spec["classes"],):
         raise GraphError(
-            f"출력 shape {out_shape}이 {cfg.dataset} 분류에 맞지 않다. "
+            f"출력 shape {out_shape}이 {dataset_name} 분류에 맞지 않다. "
             f"({spec['classes']},)이어야 한다."
         )
     return nn.CrossEntropyLoss(), torch.optim.Adam(model.parameters(), lr=cfg.lr), cfg

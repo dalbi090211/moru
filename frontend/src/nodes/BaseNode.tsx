@@ -21,7 +21,7 @@ export default function BaseNode({ type, data, selected }: NodeProps) {
           {Object.entries(spec.params).map(([key, p]) => (
             <div key={key} className="flex justify-between gap-3">
               <span className="text-zinc-400">{p.label}</span>
-              <span>{JSON.stringify(params[key] ?? p.default)}</span>
+              <span className="min-w-0 truncate" title={String(params[key] ?? p.default)}>{JSON.stringify(params[key] ?? p.default)}</span>
             </div>
           ))}
         </div>

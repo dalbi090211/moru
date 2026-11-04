@@ -17,7 +17,7 @@ from torch.utils.data import DataLoader
 from torchvision import datasets, transforms
 
 from compile import GraphError, build_training, compile_graph
-from schema import Graph
+from schema import DatasetNode, Graph
 
 DATA_ROOT = Path(__file__).resolve().parent.parent / "data"
 
@@ -74,11 +74,16 @@ def train(
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
     model.to(device)
-    train_loader, test_loader = load_mnist(cfg.batch_size)
+    source = next((n for n in g.nodes if isinstance(n, DatasetNode)), None)
+    if source is None:
+        train_loader, test_loader = load_mnist(cfg.batch_size)
+    else:
+        from data import load_dataset
+        train_loader, test_loader = load_dataset(source, cfg.batch_size)
 
     on_event({
         "type": "start",
-        "dataset": cfg.dataset,
+        "dataset": source.kind if source else cfg.dataset,
         "device": device,
         "epochs": cfg.epochs,
         "steps_per_epoch": len(train_loader),

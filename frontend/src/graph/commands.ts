@@ -1,5 +1,5 @@
 import type { Command, Edge, Graph } from "../types.gen.ts";
-import { NODE_SPECS, defaultParams, type NodeKind } from "../nodes/specs.ts";
+import { NODE_SPECS, defaultParams, type NodeKind, type NodeSpec } from "../nodes/specs.ts";
 import type { NodeUI } from "../types.gen.ts";
 
 export type { Command };
@@ -124,9 +124,11 @@ export function applyCommand(g: GraphState, cmd: Command): void {
 
     case "set_param": {
       const node = find(g, cmd.id);
-      const spec = NODE_SPECS[node.type as NodeKind];
+      const spec: NodeSpec = NODE_SPECS[node.type as NodeKind];
       if (!(cmd.key in spec.params))
         throw new CommandError(`'${node.type}'에 없는 파라미터: '${cmd.key}'`);
+      if (spec.params[cmd.key].readOnly)
+        throw new CommandError("데이터셋 정보는 파일을 다시 드롭해서 갱신한다.");
       (node as unknown as Record<string, unknown>)[cmd.key] = cmd.value;
       return;
     }
