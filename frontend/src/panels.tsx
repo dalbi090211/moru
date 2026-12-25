@@ -5,6 +5,8 @@ import { NODE_SPECS, formatParam as format, parseParam, type NodeKind, type Para
 import { addNodeAt, graphTemporal, loadGraph, setError, toGraph, useGraphStore } from "./graph/graphStore";
 import { importDataset } from "./graph/dataset";
 import HistoryPanel from "./run/HistoryPanel";
+import { isStructure } from "./structure/structure";
+import { setOpen, showStructure, useStructureStore } from "./structure/structureStore";
 import { isTauri, onFileDrop, openGraph, readGraph, saveGraph } from "./platform";
 
 /**
@@ -53,6 +55,7 @@ export function NodeLibrary() {
 
 export function Toolbar() {
   const error = useGraphStore((s) => s.error);
+  const structure = useStructureStore((s) => s.open);
   const { fitView } = useReactFlow();
 
   /** 그래프 JSON 텍스트 하나를 캔버스에 올린다. 다이얼로그·input·드롭이 전부 여기로 모인다. */
@@ -61,7 +64,13 @@ export function Toolbar() {
     async (text: string | null) => {
       if (text === null) return; // 취소
       try {
-        loadGraph(JSON.parse(text));
+        const parsed: unknown = JSON.parse(text);
+        if (isStructure(parsed)) {
+          showStructure(parsed); // 남의 모델 사진이다. 캔버스는 안 건드린다
+          return setError(null);
+        }
+        loadGraph(parsed as Parameters<typeof loadGraph>[0]);
+        setOpen(false);
         setError(null);
         await fitView(); // 노드가 실측될 때까지 RF가 알아서 기다린다
       } catch (err) {
@@ -120,16 +129,23 @@ export function Toolbar() {
           <input type="file" accept=".json" className="hidden" onChange={onPickFromInput} />
         </label>
       )}
-      <button className={BTN} onClick={() => void onSave()}>
-        저장
+      {!structure && (
+        <>
+          <button className={BTN} onClick={() => void onSave()}>
+            저장
+          </button>
+          <button className={BTN} onClick={() => graphTemporal().undo()}>
+            Undo
+          </button>
+          <button className={BTN} onClick={() => graphTemporal().redo()}>
+            Redo
+          </button>
+        </>
+      )}
+      <button className={BTN} aria-pressed={structure} onClick={() => setOpen(!structure)}>
+        {structure ? "편집으로 돌아가기" : "모델 구조 보기"}
       </button>
-      <button className={BTN} onClick={() => graphTemporal().undo()}>
-        Undo
-      </button>
-      <button className={BTN} onClick={() => graphTemporal().redo()}>
-        Redo
-      </button>
-      {isTauri() && <span className="text-zinc-500">CSV · 이미지 폴더를 놓으면 Dataset으로 연결</span>}
+      {!structure && isTauri() && <span className="text-zinc-500">CSV · 이미지 폴더를 놓으면 Dataset으로 연결</span>}
       {error && <span className="truncate text-red-400">{error}</span>}
     </div>
   );

@@ -98,6 +98,23 @@ checkpoints/<run_id>/
 무의미해지기 때문이다. 가중치는 에폭 끝마다 저장된다. `checkpoints/`는 커밋하지 않는다
 (그래프 JSON은 커밋한다 — 그게 이 프로젝트의 실제 소스코드다).
 
+## 밖에서 만든 모델의 구조 보기
+
+moru로 만들지 않은 PyTorch 모델도 노드로 구경할 수 있다. **읽기 전용이다** — 편집도, 학습 시작·중단도
+없다. 툴바의 `모델 구조 보기`로 켜고, 상자를 더블클릭하면 안으로 들어가고, 위쪽 경로로 나온다.
+
+1. `backend/structure.py`의 `Tracer`로 실제 forward를 한 번 돌려 구조 JSON을 뽑는다.
+   사용 예는 그 파일 맨 아래 self-check에 있다. torch만 있으면 되므로 모델 쪽 환경에서 돌린다.
+2. 그 파일을 `열기`로 열거나, 환경변수로 지정하고 sidecar를 띄운다.
+
+```bash
+cd backend && MORU_STRUCTURE=/path/to/model.json uv run python server.py
+```
+
+환경변수로 띄우면 학습 진행도 보인다. JSON의 `training_dir` 아래에서 가장 최근
+`<런>/metrics.jsonl`을 읽는다. 읽는 파일의 형식은 `backend/external.py` 맨 위에 있다.
+구조 JSON에는 로컬 경로가 들어가므로 커밋하지 않는다.
+
 ## CLI만으로 학습
 
 UI 없이 그래프 JSON 하나로 돌릴 수 있다.
@@ -118,6 +135,8 @@ cd backend  && uv run python data_check.py   # 임시 CSV/이미지 판별·실�
 cd backend  && uv run python compile.py      # shape 대조표
 cd backend  && uv run python runs.py         # 런 상태 기계
 cd backend  && uv run python history.py      # 버전 저장/목록/삭제
+cd backend  && uv run python structure.py    # 모델 구조 추적
+cd backend  && uv run python external.py     # 밖에서 도는 학습 읽기
 cd frontend/src-tauri && cargo check          # 셸
 cd backend  && uv run python -m ai.check     # 프롬프트·스키마 (API 키 불필요)
 ```

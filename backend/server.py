@@ -24,6 +24,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 import ai
+import external
 import history
 import runs
 from compile import GraphError, build_training, compile_graph
@@ -133,6 +134,26 @@ def history_delete(run_id: str) -> dict:
     if not found:
         raise HTTPException(404, f"버전 '{run_id}'을 모른다.")
     return {"deleted": run_id}
+
+
+# ── 밖에서 학습 중인 모델 ─────────────────────────────────────────────
+# 구경만 한다. 시작도 중단도 없다 (external.py).
+
+
+@app.get("/structure")
+def model_structure() -> dict:
+    try:
+        return external.structure()
+    except external.NoStructure as e:
+        raise HTTPException(404, str(e)) from e
+
+
+@app.get("/structure/progress")
+def model_progress(after: int = -1) -> dict | None:
+    try:
+        return external.progress(after)
+    except external.NoStructure as e:
+        raise HTTPException(404, str(e)) from e
 
 
 # ── AI ────────────────────────────────────────────────────────────────
