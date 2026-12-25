@@ -22,14 +22,22 @@ export type StructNode = {
   out_shape?: number[] | null;
   /** 손실 노드가 실시간으로 보여줄 metrics.jsonl 키. */
   metric?: string | null;
+  /**
+   * 이 상자의 k번째 출력이 안쪽 어디서 나왔나. 상자 안을 볼 때 바깥으로 나가는 선이 된다.
+   * 출처가 또 상자면 `id#번호`다.
+   */
+  outs?: string[][];
 };
 
-export type StructEdge = { src: string; dst: string; shape: number[] | null };
+/** port: src가 상자일 때 몇 번째 출력인가. */
+export type StructEdge = { src: string; dst: string; shape: number[] | null; port?: number };
 
 export type Structure = {
   format: "moru.structure";
   name?: string;
   checkpoint_step?: number;
+  /** 이 구조를 어떻게 얻었나. 화면 위에 그대로 나온다. */
+  note?: string;
   nodes: StructNode[];
   edges: StructEdge[];
 };
@@ -77,13 +85,31 @@ export class Index {
     return k < path.length ? { id: path[k], ghost: k < focus.length } : null;
   }
 
+  /**
+   * 엣지의 출발점. 우리가 들어와 있는 상자가 출발점이면 그 출력을 만든 안쪽 노드로 바꾼다.
+   * 같은 모듈을 두 번 부르면 자기 자신이 다시 나올 수 있어서 `seen`으로 막는다.
+   */
+  private starts(ref: string, focus: string[], seen = new Set<string>()): string[] {
+    const [src, port] = ref.split("#");
+    if (!focus.includes(src)) return [src];
+    if (seen.has(ref)) return [];
+    seen.add(ref);
+    return (this.byId.get(src)?.outs?.[Number(port ?? 0)] ?? []).flatMap((s) => this.starts(s, focus, seen));
+  }
+
   view(focus: string | null): View {
     const trail = this.path(focus);
     const inside = this.children.get(focus) ?? [];
     const shown = new Map(inside.map((n) => [n.id, { node: n, ghost: false }]));
     const edges = new Map<string, Omit<ViewEdge, "skip">>();
 
-    for (const e of this.graph.edges) {
+    const from = new Map<string, string[]>(); // 같은 상자를 엣지마다 다시 풀지 않는다
+    const flat = this.graph.edges.flatMap((e) => {
+      const ref = e.port === undefined ? e.src : `${e.src}#${e.port}`;
+      if (!from.has(ref)) from.set(ref, this.starts(ref, trail));
+      return from.get(ref)!.map((src) => ({ ...e, src }));
+    });
+    for (const e of flat) {
       const [a, b] = [this.rep(e.src, trail), this.rep(e.dst, trail)];
       if (!a || !b || a.id === b.id || (a.ghost && b.ghost)) continue;
       for (const r of [a, b]) {
@@ -96,7 +122,8 @@ export class Index {
 
     const ids = [...shown.keys()];
     const list = [...edges.values()];
-    const { rank, order, ranks } = layered(ids, list);
+    // 연결을 모르는 구조(가중치 파일)는 한 줄로 세우면 화면을 벗어난다. 격자로 깐다.
+    const { rank, order, ranks } = list.length ? layered(ids, list) : grid(ids);
     return {
       ranks,
       nodes: [...shown.values()].map(({ node, ghost }) => ({
@@ -169,6 +196,16 @@ export function layered(ids: string[], edges: { src: string; dst: string }[]) {
     }
   }
   return { rank, order, ranks };
+}
+
+/** 읽는 순서대로 왼쪽에서 오른쪽, 위에서 아래. */
+function grid(ids: string[]) {
+  const cols = Math.max(1, Math.min(6, Math.ceil(Math.sqrt(ids.length))));
+  return {
+    rank: new Map(ids.map((id, i) => [id, i % cols])),
+    order: new Map(ids.map((id, i) => [id, Math.floor(i / cols)])),
+    ranks: cols,
+  };
 }
 
 export const human = (n: number): string =>

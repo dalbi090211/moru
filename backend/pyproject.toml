@@ -12,4 +12,6 @@ dependencies = [
     "websockets>=13",
     # AI 레이어 전용. ai/를 떼어내면 같이 빠진다.
     "anthropic>=1.0",
+    # 허깅페이스 모델의 구조 보기 전용 (hub.py). 자식 프로세스에서만 import한다.
+    "transformers>=4.49",
 ]

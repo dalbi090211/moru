@@ -103,6 +103,23 @@ checkpoints/<run_id>/
 moru로 만들지 않은 PyTorch 모델도 노드로 구경할 수 있다. **읽기 전용이다** — 편집도, 학습 시작·중단도
 없다. 툴바의 `모델 구조 보기`로 켜고, 상자를 더블클릭하면 안으로 들어가고, 위쪽 경로로 나온다.
 
+### 허깅페이스 모델
+
+`모델 구조 보기` 화면의 위쪽 칸에 `Qwen/Qwen3-0.6B` 같은 이름이나 모델 페이지 주소를 넣는다.
+**가중치는 안 받는다** — `config.json`만 받아 transformers로 크기만 있는 모델을 짓고 한 번 돌린다.
+그래서 수백억 파라미터짜리도 몇 초면 나온다. 파일은 `모델 파일 열기`로 연다.
+
+| 연 것 | 나오는 것 |
+|---|---|
+| 모델 이름, `config.json` | 층 + 연결 |
+| `.safetensors` (나뉜 파일은 같이 선택) | 층 목록과 크기만. 이 형식에는 연결 정보가 없다 |
+
+- transformers에 없는 모델(저장소의 파이썬 코드를 실행해야 하는 것)은 열지 않는다.
+- 로그인·동의가 필요한 모델은 이름으로 못 연다. `config.json`을 직접 받아 파일로 연다.
+- diffusers, GGUF, ONNX는 아직 안 된다.
+
+### 직접 만든 PyTorch 모델
+
 1. `backend/structure.py`의 `Tracer`로 실제 forward를 한 번 돌려 구조 JSON을 뽑는다.
    사용 예는 그 파일 맨 아래 self-check에 있다. torch만 있으면 되므로 모델 쪽 환경에서 돌린다.
 2. 그 파일을 `열기`로 열거나, 환경변수로 지정하고 sidecar를 띄운다.
@@ -137,6 +154,7 @@ cd backend  && uv run python runs.py         # 런 상태 기계
 cd backend  && uv run python history.py      # 버전 저장/목록/삭제
 cd backend  && uv run python structure.py    # 모델 구조 추적
 cd backend  && uv run python external.py     # 밖에서 도는 학습 읽기
+cd backend  && uv run python hub.py          # 허깅페이스 설정 -> 구조 (네트워크 안 씀)
 cd frontend/src-tauri && cargo check          # 셸
 cd backend  && uv run python -m ai.check     # 프롬프트·스키마 (API 키 불필요)
 ```

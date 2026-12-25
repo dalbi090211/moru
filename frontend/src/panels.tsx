@@ -6,7 +6,7 @@ import { addNodeAt, graphTemporal, loadGraph, setError, toGraph, useGraphStore }
 import { importDataset } from "./graph/dataset";
 import HistoryPanel from "./run/HistoryPanel";
 import { isStructure } from "./structure/structure";
-import { setOpen, showStructure, useStructureStore } from "./structure/structureStore";
+import { isHubConfig, openHub, setOpen, showStructure, useStructureStore } from "./structure/structureStore";
 import { isTauri, onFileDrop, openGraph, readGraph, saveGraph } from "./platform";
 
 /**
@@ -68,6 +68,10 @@ export function Toolbar() {
         if (isStructure(parsed)) {
           showStructure(parsed); // 남의 모델 사진이다. 캔버스는 안 건드린다
           return setError(null);
+        }
+        if (isHubConfig(parsed)) {
+          setError(null);
+          return await openHub({ config: parsed });
         }
         loadGraph(parsed as Parameters<typeof loadGraph>[0]);
         setOpen(false);

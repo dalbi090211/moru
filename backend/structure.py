@@ -7,6 +7,11 @@
 `x + y`나 `matmul` 같은 함수 연산은 꼬리표를 합쳐서 통과시킨다. 그래서 residual도, detach도,
 함수로만 이어진 길도 엣지로 나온다.
 
+상자(자식이 있는 모듈)를 나온 텐서의 꼬리표는 그 상자 하나로 바뀐다. 안 그러면 residual로
+이어진 32층 모델에서 1층이 32층까지 전부 직접 이어진 걸로 보인다. 출력이 여러 개면
+`상자#0`, `상자#1`로 갈라 단다 — 뭉치면 손실마다 모든 출력이 이어진 걸로 보인다. 몇 번째
+출력이 안쪽 어디서 나왔는지는 노드의 `outs`에, 엣지가 쓰는 번호는 `port`에 적는다.
+
 **표준 라이브러리와 torch만 쓴다.** 추적할 모델이 사는 환경(다른 파이썬, 다른 torch)에서
 이 파일만 import해서 돌리기 때문이다. moru의 다른 모듈을 import하지 않는다.
 """
@@ -100,6 +105,7 @@ class Tracer:
         self.roots, self.opaque = roots, set(opaque)
         self.extra: list[dict] = []
         self.edges: dict[tuple[str, str], list[int] | None] = {}
+        self.outs: dict[str, dict[int, set[str]]] = {}
         self.calls: dict[str, int] = {}
         self.shapes: dict[str, tuple[list[int] | None, list[int] | None]] = {}
         self.modules: dict[str, nn.Module] = {}
@@ -155,6 +161,17 @@ class Tracer:
                 self.shapes.setdefault(name, (_shape((args, kwargs)), _shape(out)))
                 if leaf:
                     tag(out, [name])
+                    return
+                #  같은 텐서가 출력에 두 번 실리기도 한다. 먼저 나온 자리만 센다.
+                once = {id(t): t for t in tensors(out)}
+                for k, t in enumerate(once.values()):
+                    came = sources(t)
+                    self.outs.setdefault(name, {}).setdefault(k, set()).update(came)
+                    #  안쪽 잎을 안 거치고 그대로 지나간 입력. 상자 자체로 들어온 걸로 친다.
+                    for s in came:
+                        if not s.startswith((name + ".", name + "#")):
+                            self.edges.setdefault((s, name), list(t.shape))
+                    tag(t, [f"{name}#{k}"])
 
             self._handles.append(m.register_forward_pre_hook(pre, with_kwargs=True))
             self._handles.append(m.register_forward_hook(post, with_kwargs=True))
@@ -193,9 +210,13 @@ class Tracer:
                 "calls": self.calls.get(name, 0),
                 "detail": _detail(m, leaf), "desc": describe.get(name, ""),
                 "in_shape": io[0], "out_shape": io[1],
+                "outs": [sorted(v) for _k, v in sorted(self.outs.get(name, {}).items())],
             })
         nodes += [{"parent": None, **n} for n in self.extra]
-        edges = [{"src": s, "dst": d, "shape": shape} for (s, d), shape in self.edges.items()]
+        edges = []
+        for (s, d), shape in self.edges.items():
+            src, _, port = s.partition("#")
+            edges.append({"src": src, "dst": d, "shape": shape, **({"port": int(port)} if port else {})})
         return {"format": FORMAT, "version": 1, "nodes": nodes, "edges": edges}
 
 
@@ -231,11 +252,12 @@ if __name__ == "__main__":
     assert pairs == {
         ("in.x", "net.blocks.0.a"),
         ("net.blocks.0.a", "net.blocks.0.b"), ("in.x", "net.blocks.0.b"),  # residual
-        ("net.blocks.0.b", "net.blocks.1.a"),
-        ("net.blocks.1.a", "net.blocks.1.b"), ("net.blocks.0.b", "net.blocks.1.b"),
-        ("net.blocks.1.b", "net.frozen"), ("net.frozen", "out.loss"),
+        ("net.blocks.0", "net.blocks.1.a"),  # 상자를 나오면 상자가 출처다
+        ("net.blocks.1.a", "net.blocks.1.b"), ("net.blocks.0", "net.blocks.1.b"),
+        ("net.blocks.1", "net.frozen"), ("net", "out.loss"),
     }, pairs
     by = {n["id"]: n for n in g["nodes"]}
+    assert by["net"]["outs"] == [["net.frozen"]] and by["net.blocks.0"]["outs"] == [["net.blocks.0.b"]]
     assert "net.drop" not in by, "Dropout은 통과만 시킨다"
     assert "net.blocks" not in by and by["net.blocks.0"]["parent"] == "net", "ModuleList는 안 보인다"
     assert by["net.blocks.0"]["label"] == "blocks.0"
@@ -243,5 +265,37 @@ if __name__ == "__main__":
     assert by["net.blocks.0.unused"]["calls"] == 0, "안 불린 모듈은 안 불렸다고 나와야 한다"
     assert by["net"]["params"] == sum(p.numel() for p in net.parameters())
     assert by["net.blocks.0.a"]["detail"]["out_features"] == 4
+
+    class Two(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.a, self.b = nn.Linear(4, 4), nn.Linear(4, 4)
+
+        def forward(self, x):
+            a = self.a(x)
+            return a, self.b(x), a  # 같은 텐서가 두 번 나간다
+
+    two = Two()
+    with Tracer({"two": two}) as t:
+        a, b, _ = two(t.input("in", torch.randn(1, 4), "in"))
+        t.output("la", a.sum(), "la")
+        t.output("lb", b.sum(), "lb")
+    g = t.graph()
+    assert {(e["dst"], e["port"]) for e in g["edges"] if e["src"] == "two"} == {("la", 0), ("lb", 1)}
+    assert g["nodes"][0]["outs"] == [["two.a"], ["two.b"]], "출력마다 출처가 다르다"
+
+    class Res(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.f = nn.Linear(4, 4)
+
+        def forward(self, x):
+            return x + self.f(x)
+
+    deep = nn.Sequential(*[Res() for _ in range(5)])
+    with Tracer({"d": deep}) as t:
+        deep(t.input("in", torch.randn(1, 4), "in"))
+    far = [e for e in t.graph()["edges"] if e["src"] == "d.0" and e["dst"].startswith(("d.2", "d.3", "d.4"))]
+    assert not far, "residual이 층을 건너뛴 엣지로 보이면 안 된다"
     assert not net._forward_hooks, "추적이 끝나면 훅이 남으면 안 된다"
     print("structure.py self-check OK")

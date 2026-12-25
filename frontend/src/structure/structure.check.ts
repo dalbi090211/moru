@@ -47,6 +47,32 @@ assert.deepEqual(enc.edges.filter((e) => e.skip).map((e) => `${e.src}->${e.dst}`
 assert.deepEqual(ix.path("net.enc.a"), ["net", "net.enc", "net.enc.a"]);
 assert.equal(ix.view(null).nodes.find((n) => n.node.id === "net")?.children, 2);
 
+// 상자가 출발점인 엣지: 밖에서는 상자끼리, 안에서는 출력을 만든 노드에서 나간다
+const boxed: Structure = {
+  format: "moru.structure",
+  nodes: [
+    { ...mod("l0", null, false), outs: [["l0.f", "in"], ["l0.g"]] }, mod("l0.f", "l0"), mod("l0.g", "l0"),
+    { ...mod("l1", null, false), outs: [["l1.f", "l0#0"]] }, mod("l1.f", "l1"),
+    { id: "in", parent: null, kind: "input", label: "in" },
+    { id: "aux", parent: null, kind: "output", label: "aux" },
+  ],
+  edges: [
+    edge("in", "l0.f"), edge("in", "l0"), edge("l0.f", "l0.g"),
+    { ...edge("l0", "l1.f"), port: 0 }, { ...edge("l0", "l1"), port: 0 }, { ...edge("l0", "aux"), port: 1 },
+  ],
+};
+const bx = new Index(boxed);
+const bp = (f: string | null) => bx.view(f).edges.map((e) => `${e.src}->${e.dst}`).sort();
+assert.deepEqual(bp(null), ["in->l0", "l0->aux", "l0->l1"]);
+// 출력 0은 l1로, 출력 1은 aux로만 간다. 뭉쳐서 f->aux가 생기면 안 된다
+assert.deepEqual(bp("l0"), ["in->l0.f", "l0.f->l0.g", "l0.f->l1", "l0.g->aux"]);
+assert.deepEqual(bp("l1"), ["l0->l1.f"]);
+
+// 엣지가 하나도 없으면(가중치 파일) 격자로 깐다
+const loose = new Index({ ...g, edges: [] }).view("net.enc");
+assert.equal(new Set(loose.nodes.map((n) => `${n.x},${n.y}`)).size, 3);
+assert.ok(loose.ranks > 1);
+
 // 같은 자리에 두 노드가 겹치지 않는다
 for (const f of [null, "net", "net.enc"]) {
   const spots = ix.view(f).nodes.map((n) => `${n.x},${n.y}`);

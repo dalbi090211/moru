@@ -1,23 +1,37 @@
 import { useEffect, useMemo, useRef } from "react";
 import {
   Background,
+  BaseEdge,
   Controls,
   Handle,
   MarkerType,
   MiniMap,
   Position,
+  getBezierPath,
   ReactFlow,
   ReactFlowProvider,
   useReactFlow,
   useStore,
   type Edge as RFEdge,
+  type EdgeProps,
   type Node as RFNode,
   type NodeProps,
 } from "@xyflow/react";
 import uPlot from "uplot";
 import "uplot/dist/uPlot.min.css";
 import { GAP_X, human, type StructNode, type ViewNode } from "./structure";
-import { enter, loadLive, points, pointsRevision, poll, select, useStructureStore } from "./structureStore";
+import {
+  backToLive,
+  enter,
+  loadLive,
+  openHub,
+  openModelFiles,
+  points,
+  pointsRevision,
+  poll,
+  select,
+  useStructureStore,
+} from "./structureStore";
 
 /** 모델 구조 보기. 더블클릭으로 상자 안에 들어가고, 위쪽 경로로 나온다. 편집은 없다. */
 export default function StructureView() {
@@ -27,17 +41,20 @@ export default function StructureView() {
     return () => clearInterval(timer);
   }, []);
   const index = useStructureStore((s) => s.index);
-  const error = useStructureStore((s) => s.error);
 
   if (!index)
     return (
-      <div className="grid min-h-0 flex-1 place-items-center text-sm text-zinc-500">
-        {error ?? "모델 구조를 읽는 중"}
+      <div className="flex min-h-0 flex-1 flex-col">
+        <OpenBar />
+        <div className="grid flex-1 place-items-center p-6 text-center text-sm text-zinc-500">
+          허깅페이스 모델 이름을 넣거나, config.json · .safetensors 파일을 연다.
+        </div>
       </div>
     );
   return (
     <div className="flex min-h-0 flex-1">
       <div className="flex min-w-0 flex-1 flex-col">
+        <OpenBar />
         <Trail />
         <div className="min-h-0 flex-1">
           <ReactFlowProvider>
@@ -51,10 +68,64 @@ export default function StructureView() {
   );
 }
 
+const BTN = "rounded border border-zinc-700 bg-zinc-900 px-2 py-1 hover:bg-zinc-800 disabled:opacity-50";
+
+/** 다른 모델 열기. 파일은 셸에서도 webview의 파일 선택을 쓴다 — 경로가 아니라 내용만 필요하다. */
+function OpenBar() {
+  const busy = useStructureStore((s) => s.busy);
+  const error = useStructureStore((s) => s.error);
+  const other = useStructureStore((s) => s.index !== null && !s.live);
+  return (
+    <form
+      className="flex shrink-0 flex-wrap items-center gap-2 border-b border-zinc-800 px-2 py-1.5 text-xs"
+      onSubmit={(e) => {
+        e.preventDefault();
+        const name = String(new FormData(e.currentTarget).get("name") ?? "").trim();
+        if (name) void openHub({ name });
+      }}
+    >
+      <input
+        name="name"
+        aria-label="허깅페이스 모델 이름"
+        placeholder="허깅페이스 모델 이름 (예: Qwen/Qwen3-0.6B)"
+        spellCheck={false}
+        className="w-72 rounded border border-zinc-700 bg-zinc-950 px-2 py-1 font-mono outline-none focus:border-amber-400"
+      />
+      <button className={BTN} disabled={busy}>
+        {busy ? "구조를 뽑는 중" : "구조 보기"}
+      </button>
+      <label className={`${BTN} cursor-pointer`}>
+        모델 파일 열기
+        <input
+          type="file"
+          accept=".json,.safetensors"
+          multiple
+          className="hidden"
+          onChange={(e) => {
+            const files = [...(e.target.files ?? [])];
+            e.target.value = ""; // 같은 파일을 다시 열 수 있게
+            void openModelFiles(files);
+          }}
+        />
+      </label>
+      {other && (
+        <button type="button" className={BTN} onClick={backToLive}>
+          닫기
+        </button>
+      )}
+      {error && (
+        <span className="text-amber-400" role="alert">
+          {error}
+        </span>
+      )}
+    </form>
+  );
+}
+
 function Trail() {
   const index = useStructureStore((s) => s.index)!;
   const focus = useStructureStore((s) => s.focus);
-  const { name, checkpoint_step } = index.graph;
+  const { name, checkpoint_step, note } = index.graph;
   const link = "rounded px-1.5 py-0.5 hover:bg-zinc-800";
   return (
     <nav className="flex shrink-0 flex-wrap items-center gap-1 border-b border-zinc-800 px-2 py-1.5 text-xs" aria-label="현재 위치">
@@ -70,6 +141,7 @@ function Trail() {
         </span>
       ))}
       <span className="ml-auto text-zinc-500">
+        {note && `${note} · `}
         {checkpoint_step !== undefined && `${checkpoint_step.toLocaleString()}스텝 체크포인트와 구조 일치 · `}
         더블클릭하면 안으로 들어간다
       </span>
@@ -122,6 +194,18 @@ function StructBox({ data, selected }: NodeProps<RFNode<Data>>) {
 }
 
 const nodeTypes = { struct: StructBox };
+
+/** 층을 건너뛰는 선(residual). 같은 높이면 사이의 노드 뒤에 가려지므로 위로 넘긴다. */
+function SkipEdge(p: EdgeProps) {
+  const { sourceX: x1, sourceY: y1, targetX: x2, targetY: y2 } = p;
+  const lift = Math.min(90 + Math.abs(x2 - x1) * 0.08, 260);
+  const top = Math.min(y1, y2) - lift;
+  const path =
+    Math.abs(y1 - y2) < 60 ? `M${x1},${y1} C${x1 + 70},${top} ${x2 - 70},${top} ${x2},${y2}` : getBezierPath(p)[0];
+  return <BaseEdge id={p.id} path={path} markerEnd={p.markerEnd} style={p.style} />;
+}
+
+const edgeTypes = { skip: SkipEdge };
 /** StructBox의 w-56과 대략의 높이. */
 const BOX_W = 224;
 const BOX_H = 100;
@@ -153,11 +237,12 @@ function Flow() {
     () =>
       view.edges.map((e): RFEdge => {
         const hot = e.src === selected || e.dst === selected;
-        const color = hot ? "#fbbf24" : e.skip ? "#3f3f46" : "#71717a";
+        const color = hot ? "#fbbf24" : e.skip ? "#52525b" : "#71717a";
         return {
           id: `${e.src}->${e.dst}`,
           source: e.src,
           target: e.dst,
+          type: e.skip ? "skip" : "default",
           zIndex: hot ? 1 : 0,
           markerEnd: { type: MarkerType.ArrowClosed, color },
           style: { stroke: color, strokeDasharray: e.skip ? "4 4" : undefined },
@@ -196,6 +281,7 @@ function Flow() {
       nodes={nodes}
       edges={edges}
       nodeTypes={nodeTypes}
+      edgeTypes={edgeTypes}
       onNodeClick={(_e, n) => select(n.id)}
       onNodeDoubleClick={(_e, n) => open(n.id)}
       onPaneClick={() => select(null)}
@@ -255,7 +341,6 @@ function TrainingBar() {
           {left !== null && ` · 약 ${left >= 60 ? `${Math.floor(left / 60)}시간 ` : ""}${Math.round(left % 60)}분 남음`}
         </div>
         <div className="mt-0.5 truncate text-zinc-600" title={progress.run}>{progress.run}</div>
-        {error && <div className="text-amber-400">{error}</div>}
       </div>
       <MelChart />
     </section>
@@ -338,11 +423,11 @@ function Details() {
   const rows: [string, string][] = [["종류", n.cls ?? (n.kind === "input" ? "입력" : "손실")]];
   if (n.kind === "module") {
     rows.push(["파라미터", (n.params ?? 0).toLocaleString()]);
-    if (n.params) rows.push(["학습", n.trainable ? "학습됨" : "고정"]);
-    if ((n.calls ?? 0) !== 1) rows.push(["한 번에 호출", `${n.calls ?? 0}회`]);
-    rows.push(["입력 shape", shapeText(n.in_shape)]);
+    if (n.params && n.trainable !== undefined) rows.push(["학습", n.trainable ? "학습 대상" : "고정"]);
+    if (n.calls !== undefined && n.calls !== 1) rows.push(["한 번에 호출", `${n.calls}회`]);
+    if (n.in_shape) rows.push(["입력 shape", shapeText(n.in_shape)]);
   }
-  if (n.kind !== "output") rows.push(["출력 shape", shapeText(n.out_shape)]);
+  if (n.kind !== "output" && n.out_shape) rows.push(["출력 shape", shapeText(n.out_shape)]);
   for (const [k, v] of Object.entries(n.detail ?? {})) rows.push([k, Array.isArray(v) ? v.join(", ") : String(v)]);
   const inner = n.leaf || n.kind !== "module" ? 0 : (index.children.get(n.id)?.length ?? 0);
   return (

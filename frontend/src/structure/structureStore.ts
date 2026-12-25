@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { HTTP } from "../run/runStore.ts";
+import { fromHeaders, readHeader } from "./safetensors.ts";
 import { Index, isStructure } from "./structure.ts";
 
 /**
@@ -27,6 +28,8 @@ type StructureStore = {
   progress: Progress | null;
   /** sidecar가 준 모델인가. 파일로 연 구조에는 진행 상황이 없다. */
   live: boolean;
+  /** 허깅페이스 모델의 구조를 뽑는 중. 첫 번째는 10초쯤 걸린다. */
+  busy: boolean;
   error: string | null;
 };
 
@@ -37,6 +40,7 @@ export const useStructureStore = create<StructureStore>(() => ({
   selected: null,
   progress: null,
   live: false,
+  busy: false,
   error: null,
 }));
 
@@ -57,13 +61,71 @@ export function showStructure(g: unknown): void {
   setOpen(true);
 }
 
+/** transformers의 config.json인가. `열기`가 그래프와 가르는 데 쓴다. */
+export const isHubConfig = (g: unknown): g is Record<string, unknown> =>
+  typeof (g as { model_type?: unknown } | null)?.model_type === "string";
+
+/** 허깅페이스 모델. 이름이면 sidecar가 설정을 받아 오고, 설정이면 그대로 쓴다. */
+export async function openHub(req: { name?: string; config?: Record<string, unknown> }): Promise<void> {
+  if (useStructureStore.getState().busy) return;
+  set({ busy: true, error: null });
+  setOpen(true);
+  try {
+    const res = await fetch(`${HTTP}/structure/hub`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(req),
+    });
+    const body: unknown = await res.json();
+    if (res.ok) showStructure(body);
+    else {
+      const { detail } = body as { detail?: unknown };
+      set({ error: typeof detail === "string" ? detail : "모델을 못 열었다" });
+    }
+  } catch {
+    set({ error: "sidecar에 못 붙었다" });
+  } finally {
+    set({ busy: false });
+  }
+}
+
+/** config.json, 구조 파일, 또는 .safetensors 여러 개(나뉜 가중치). */
+export async function openModelFiles(files: File[]): Promise<void> {
+  if (files.length === 0) return;
+  try {
+    if (files.every((f) => f.name.endsWith(".safetensors"))) {
+      const name = files.length === 1 ? files[0].name : `${files[0].name} 외 ${files.length - 1}개`;
+      return showStructure(fromHeaders(await Promise.all(files.map(readHeader)), name));
+    }
+    if (files.length > 1) throw new Error("여러 개는 .safetensors만 같이 열 수 있다");
+    if (!files[0].name.endsWith(".json")) throw new Error("config.json이나 .safetensors를 열 것");
+    const parsed: unknown = JSON.parse(await files[0].text());
+    if (isStructure(parsed)) return showStructure(parsed);
+    if (!isHubConfig(parsed)) throw new Error("model_type이 없다. transformers의 config.json이 아니다");
+    await openHub({ config: parsed });
+  } catch (err) {
+    set({ error: err instanceof Error ? err.message : String(err) });
+  }
+}
+
+/** 열어둔 모델을 닫고 sidecar가 가리키는 모델로 돌아간다. */
+export function backToLive(): void {
+  resetPoints();
+  set({ index: null, focus: null, selected: null, progress: null, error: null });
+  void loadLive().then(poll);
+}
+
 /** sidecar가 가리키는 모델을 읽는다. 이미 파일로 열어둔 게 있으면 안 건드린다. */
 export async function loadLive(): Promise<void> {
-  if (useStructureStore.getState().index) return;
+  // 읽는 사이에 다른 모델을 열었을 수 있다. 그건 덮지 않는다.
+  const taken = () => useStructureStore.getState().index !== null || useStructureStore.getState().busy;
+  if (taken()) return;
   try {
     const res = await fetch(`${HTTP}/structure`);
     const body: unknown = await res.json();
-    if (!res.ok) return set({ error: (body as { detail?: string }).detail ?? "구조를 못 읽었다" });
+    if (taken()) return;
+    // 지정이 없는 건 오류가 아니다. 첫 화면이 여는 방법을 알려준다.
+    if (!res.ok) return;
     if (isStructure(body)) set({ index: new Index(body), live: true, error: null });
   } catch {
     set({ error: "sidecar에 못 붙었다" });

@@ -26,6 +26,7 @@ from pydantic import BaseModel
 import ai
 import external
 import history
+import hub
 import runs
 from compile import GraphError, build_training, compile_graph
 from schema import Graph
@@ -154,6 +155,27 @@ def model_progress(after: int = -1) -> dict | None:
         return external.progress(after)
     except external.NoStructure as e:
         raise HTTPException(404, str(e)) from e
+
+
+class HubRequest(BaseModel):
+    """둘 중 하나. 경로는 안 받는다 — 파일은 화면이 읽어서 내용만 보낸다."""
+
+    name: str | None = None
+    config: dict | None = None
+
+
+@app.post("/structure/hub")
+def hub_structure(req: HubRequest) -> dict:
+    """허깅페이스 모델의 구조. 가중치는 안 받는다 (hub.py)."""
+    try:
+        if req.config is not None:
+            return hub.structure(req.config, req.name or "")
+        name = hub.model_id(req.name or "")
+        return hub.structure(hub.fetch_config(name), name)
+    except hub.HubBusy as e:
+        raise HTTPException(409, str(e)) from e
+    except hub.HubError as e:
+        raise HTTPException(400, str(e)) from e
 
 
 # ── AI ────────────────────────────────────────────────────────────────
